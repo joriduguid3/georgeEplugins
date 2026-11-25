@@ -3,6 +3,7 @@
 #include "ResonanceDetector.h"
 #include "FilterDesigner.h"
 #include "TimeVaryingFir.h"
+#include "DepthCurve.h"
 
 /**
     The heart of Smooth: analyse -> decide -> filter, per channel.
@@ -77,6 +78,10 @@ public:
         linkedPower.assign ((size_t) numBins, 0.0f);
         linkedDb.assign ((size_t) numBins, 0.0f);
         coeffs.assign ((size_t) designer.getFirLength(), 0.0f);
+        for (auto& c : curveScale)
+            c.assign ((size_t) numBins, 1.0f);
+        curveValid = false;
+        setDepthCurve (bands);
         gainDb.assign ((size_t) numBins, 0.0f);
 
         for (auto& c : channels)
@@ -139,6 +144,21 @@ public:
                 c.fir.setLength (designer.getFirLength(), identityDelay());
             hopCounter = 0;
         }
+    }
+
+    /** Updates the depth curve. Cheap if the bands haven't changed; otherwise
+        re-computes the per-bin multipliers (no allocation). */
+    void setDepthCurve (const DepthCurve::Bands& newBands) noexcept
+    {
+        if (curveValid && newBands == bands)
+            return;
+        bands = newBands;
+        hasCurve = DepthCurve::anyAudible (bands);
+        if (numBins == 0 || ! hasCurve)
+            return;
+        curveValid = true;
+        for (int i = 0; i < 3; ++i)   // linked, channel 0, channel 1
+            DepthCurve::computeScale (bands, i - 1, binHz, curveScale[(size_t) i].data(), numBins);
     }
 
     /** Total delay from input to output, in samples. */
@@ -264,8 +284,11 @@ private:
         }
     }
 
-    /** Depth-curve scale for a channel (-1 = linked). None yet: flat. */
-    const float* curveFor (int) const noexcept { return nullptr; }
+    /** Depth-curve scale for a channel (-1 = linked), or nullptr if flat. */
+    const float* curveFor (int channel) const noexcept
+    {
+        return hasCurve ? curveScale[(size_t) (channel + 1)].data() : nullptr;
+    }
 
     double sampleRate = 48000.0;
     int numChannels = 2, fftOrder = 11, fftSize = 0, numBins = 0;
@@ -278,5 +301,9 @@ private:
     std::vector<float> fftBuffer, window, linkedTarget, linkedPower, linkedDb, coeffs, gainDb;
     ResonanceDetector detector;
     FilterDesigner designer;
+
+    DepthCurve::Bands bands {};
+    std::array<std::vector<float>, 3> curveScale;
+    bool hasCurve = false, curveValid = false;
     std::array<Channel, maxChannels> channels;
 };

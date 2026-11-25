@@ -33,6 +33,18 @@ SmoothProcessor::SmoothProcessor()
     params.scEnable    = params.get (apvts, scEnable);
     params.scListen    = params.get (apvts, scListen);
 
+    for (int b = 0; b < numBands; ++b)
+    {
+        auto& band = params.bands[(size_t) b];
+        band.active = params.get (apvts, ParamIDs::band (b, BandParam::active));
+        band.enable = params.get (apvts, ParamIDs::band (b, BandParam::enable));
+        band.type   = params.get (apvts, ParamIDs::band (b, BandParam::type));
+        band.freq   = params.get (apvts, ParamIDs::band (b, BandParam::freq));
+        band.sens   = params.get (apvts, ParamIDs::band (b, BandParam::sens));
+        band.width  = params.get (apvts, ParamIDs::band (b, BandParam::width));
+        band.focus  = params.get (apvts, ParamIDs::band (b, BandParam::focus));
+    }
+
     // Latency can change when Quality / Phase / Low Latency are switched.
     // Hosts must be told on the message thread, so we check a few times a second.
     startTimerHz (5);
@@ -58,12 +70,31 @@ SuppressorEngine::Settings SmoothProcessor::readEngineSettings() const
     return s;
 }
 
+DepthCurve::Bands SmoothProcessor::readBands() const
+{
+    DepthCurve::Bands bands;
+    for (size_t b = 0; b < bands.size(); ++b)
+    {
+        const auto& p = params.bands[b];
+        auto& band = bands[b];
+        band.active  = p.active->load() > 0.5f;
+        band.enabled = p.enable->load() > 0.5f;
+        band.type    = (DepthCurve::BandType) juce::jlimit (0, DepthCurve::numBandTypes - 1, juce::roundToInt (p.type->load()));
+        band.freq    = p.freq->load();
+        band.sens    = p.sens->load();
+        band.width   = p.width->load();
+        band.focus   = p.focus->load();
+    }
+    return bands;
+}
+
 void SmoothProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     // Called before playback starts (and whenever sample rate / block size
     // change). Allocate everything here, never inside processBlock().
     const int numChannels = juce::jmax (1, getMainBusNumOutputChannels());
     engine.applySettings (readEngineSettings());
+    engine.setDepthCurve (readBands());
     engine.prepare (sampleRate, numChannels);
     dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
     detectionBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
@@ -120,6 +151,7 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     const bool midSide = numChannels == 2 && params.stereoMode->load() > 0.5f;
 
     engine.applySettings (readEngineSettings());
+    engine.setDepthCurve (readBands());
 
     // External sidechain: only if switched on AND the host actually sends one
     // (in Logic: the Side Chain menu in the plugin header).

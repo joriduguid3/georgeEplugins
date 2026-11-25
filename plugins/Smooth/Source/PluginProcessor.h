@@ -82,6 +82,9 @@ public:
     /** Reads the current parameter values into engine settings. */
     SuppressorEngine::Settings readEngineSettings() const;
 
+    /** Reads the 8 depth-curve bands from the parameters. */
+    DepthCurve::Bands readBands() const;
+
 private:
     void timerCallback() override;
 
@@ -101,6 +104,9 @@ private:
                            *stereoMode, *stereoLink, *stereoFocus,
                            *wetTrim, *mix, *outGain, *bypass, *delta,
                            *quality, *phase, *lowLatency, *scEnable, *scListen;
+
+        struct Band { std::atomic<float> *active, *enable, *type, *freq, *sens, *width, *focus; };
+        std::array<Band, ParamIDs::numBands> bands;
     } params;
 
     SuppressorEngine engine;

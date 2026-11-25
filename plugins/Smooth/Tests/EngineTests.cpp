@@ -16,10 +16,12 @@ struct EngineTests : juce::UnitTest
         Returns the output (and the matching dry) for channel 0. */
     struct Result { std::vector<float> in, out, dry; };
 
-    static Result run (SuppressorEngine::Settings settings, float seconds = 1.5f, int numChannels = 2)
+    static Result run (SuppressorEngine::Settings settings, float seconds = 1.5f, int numChannels = 2,
+                       const DepthCurve::Bands& bands = {})
     {
         SuppressorEngine engine;
         engine.applySettings (settings);
+        engine.setDepthCurve (bands);
         engine.prepare (sampleRate, numChannels);
 
         juce::Random rng (3);
@@ -180,6 +182,17 @@ struct EngineTests : juce::UnitTest
                 }
             }
             expect (levelAt2k (dryOut) - levelAt2k (out) > 3.0f);
+        }
+
+        beginTest ("The depth curve can switch suppression off in a region");
+        {
+            DepthCurve::Bands bands {};
+            bands[0].active = true;
+            bands[0].type = DepthCurve::BandType::lowCut;   // no suppression below 5 kHz
+            bands[0].freq = 5000.0f;
+            bands[0].width = 0.5f;
+            auto r = run (settings, 1.0f, 2, bands);
+            expect (levelAt2k (r.dry) - levelAt2k (r.out) < 0.5f);
         }
 
         beginTest ("Mono works");
