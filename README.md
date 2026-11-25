@@ -5,7 +5,7 @@ Each plugin lives in its own folder under `plugins/`.
 
 | Plugin | Formats | Description |
 | --- | --- | --- |
-| *(none yet)* | | |
+| [ShaperFaux](plugins/ShaperFaux) | AU, VST3, Standalone | Multi-effect modulation plugin |
 
 ## Requirements (macOS)
 
