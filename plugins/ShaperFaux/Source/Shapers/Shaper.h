@@ -103,6 +103,7 @@ public:
         sampleRate = newSampleRate;
         lfo.prepare (sampleRate);
         modBuffer.assign ((size_t) maxBlockSize, 0.0f);
+        phaseBuffer.assign ((size_t) maxBlockSize, 0.0f);
         dryBuffer.setSize (numChannels, maxBlockSize);
 
         mixSmoothed.reset (sampleRate, 0.01);
@@ -183,6 +184,14 @@ protected:
     /** The modulation value at which this effect does nothing (used for Depth). */
     virtual float neutralModValue() const noexcept = 0;
 
+    /** Return true if this effect's "do nothing" value is the LFO phase itself
+        rather than a constant (TimeShaper: a straight ramp = normal playback). */
+    virtual bool neutralFollowsPhase() const noexcept { return false; }
+
+    /** The x-position (LFO phase, or envelope level) used for each sample of
+        the current block. Valid inside processEffect(). */
+    const float* getPhaseBuffer() const noexcept { return phaseBuffer.data(); }
+
     //==========================================================================
     /** Looks up one of this Shaper's own parameters, e.g. getParam ("cutoff"). */
     std::atomic<float>* getParam (const char* suffix) const
@@ -214,6 +223,7 @@ private:
         const auto source = (ModSource) (int) sourceParam->load();
         const bool useEnvelope = source == ModSource::envelope && envelope != nullptr;
         const float neutral = neutralModValue();
+        const bool followPhase = neutralFollowsPhase();
         depthSmoothed.setTargetValue (depthParam->load());
 
         float x = 0.0f, value = 0.0f;
@@ -225,7 +235,9 @@ private:
             x = useEnvelope ? envelope[i] : phase;
             value = ModShape::lookup (audioTable, x);
             const float depth = depthSmoothed.getNextValue();
-            modBuffer[(size_t) i] = neutral + depth * (value - neutral);
+            const float centre = followPhase ? x : neutral;
+            modBuffer[(size_t) i] = centre + depth * (value - centre);
+            phaseBuffer[(size_t) i] = x;
         }
 
         displayPhase.store (x, std::memory_order_relaxed);
@@ -249,7 +261,7 @@ private:
     ModShape::Table audioTable {};           // audio thread copy
 
     Lfo lfo;
-    std::vector<float> modBuffer;
+    std::vector<float> modBuffer, phaseBuffer;
     juce::AudioBuffer<float> dryBuffer;
     juce::SmoothedValue<float> mixSmoothed, depthSmoothed;
     bool idle = true;

@@ -11,6 +11,7 @@
 #include "ReverbShaper.h"
 #include "LiquidShaper.h"
 #include "PitchShaper.h"
+#include "TimeShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -53,6 +54,7 @@ namespace ShaperRegistry
             makeEntry<ReverbShaper> (ShaperType::reverb),
             makeEntry<LiquidShaper> (ShaperType::liquid),
             makeEntry<PitchShaper> (ShaperType::pitch),
+            makeEntry<TimeShaper> (ShaperType::time),
         };
         return list;
     }
