@@ -9,6 +9,7 @@
 #include "WidthShaper.h"
 #include "NoiseShaper.h"
 #include "ReverbShaper.h"
+#include "LiquidShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -49,6 +50,7 @@ namespace ShaperRegistry
             makeEntry<WidthShaper> (ShaperType::width),
             makeEntry<NoiseShaper> (ShaperType::noise),
             makeEntry<ReverbShaper> (ShaperType::reverb),
+            makeEntry<LiquidShaper> (ShaperType::liquid),
         };
         return list;
     }
