@@ -48,6 +48,10 @@ SmoothProcessor::SmoothProcessor()
     // Latency can change when Quality / Phase / Low Latency are switched.
     // Hosts must be told on the message thread, so we check a few times a second.
     startTimerHz (5);
+
+    // A brand-new instance starts from your default preset (if you set one).
+    // When a project is reopened, the host restores the saved state afterwards.
+    presetManager.loadDefaultPreset();
 }
 
 SuppressorEngine::Settings SmoothProcessor::readEngineSettings() const

@@ -6,6 +6,7 @@
 #include "Dsp/SuppressorEngine.h"
 #include "Dsp/BandListenFilter.h"
 #include "Core/AnalysisFeed.h"
+#include "Presets/PresetManager.h"
 
 /**
     The audio side of Smooth.
@@ -88,6 +89,9 @@ public:
         and whether to hear what is removed there (Delta) or the input (Solo). */
     std::atomic<int> listenBand { -1 };
     std::atomic<bool> listenSolo { false };
+
+    /** Factory/user presets, favourites, default preset (message thread only). */
+    PresetManager presetManager { *this, apvts };
 
     /** Reads the current parameter values into engine settings. */
     SuppressorEngine::Settings readEngineSettings() const;
