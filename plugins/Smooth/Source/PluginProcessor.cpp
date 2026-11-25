@@ -98,6 +98,7 @@ void SmoothProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate, numChannels);
     dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
     detectionBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
+    bandListen.prepare (sampleRate);
 
     for (auto* v : { &trimGain, &mixAmount, &outputGain, &bypassAmount, &deltaAmount })
         v->reset (sampleRate, 0.03);   // 30 ms ramps: no zipper noise or clicks
@@ -151,7 +152,20 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     const bool midSide = numChannels == 2 && params.stereoMode->load() > 0.5f;
 
     engine.applySettings (readEngineSettings());
-    engine.setDepthCurve (readBands());
+    const auto bands = readBands();
+    engine.setDepthCurve (bands);
+
+    // Band Listen: only for a band that exists
+    const int listenIndex = listenBand.load();
+    const bool listening = juce::isPositiveAndBelow (listenIndex, (int) bands.size()) && bands[(size_t) listenIndex].active;
+    const bool listenToInput = listenSolo.load();
+    if (listening)
+    {
+        if (! wasListening)
+            bandListen.reset();   // start from silence, not from an old filter state
+        bandListen.setBand (bands[(size_t) listenIndex]);
+    }
+    wasListening = listening;
 
     // External sidechain: only if switched on AND the host actually sends one
     // (in Logic: the Side Chain menu in the plugin header).
@@ -238,6 +252,8 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 const float normal = d + mix * (w * trim - d);
                 const float removed = d - w;
                 float processed = (normal + deltaMix * (removed - normal)) * out;
+                if (listening)   // hear one band's range: the input there, or what's removed there
+                    processed = bandListen.processSample (ch, listenToInput ? d : removed) * out;
                 if (listenToSidechain)   // hear the raw sidechain instead
                     processed = sidechain.getSample (juce::jmin (ch, sidechain.getNumChannels() - 1), start + i);
                 audio[ch][i] = processed + bypass * (d - processed);

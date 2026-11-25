@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "Parameters/ParameterLayout.h"
 #include "Dsp/SuppressorEngine.h"
+#include "Dsp/BandListenFilter.h"
 
 /**
     The audio side of Smooth.
@@ -79,6 +80,11 @@ public:
         it (for the UI's sidechain indicator). */
     std::atomic<bool> sidechainActive { false };
 
+    /** Band Listen (set by the UI, not saved): which band to hear (-1 = off)
+        and whether to hear what is removed there (Delta) or the input (Solo). */
+    std::atomic<int> listenBand { -1 };
+    std::atomic<bool> listenSolo { false };
+
     /** Reads the current parameter values into engine settings. */
     SuppressorEngine::Settings readEngineSettings() const;
 
@@ -113,6 +119,9 @@ private:
 
     /** Holds the latency-aligned dry signal. Sized in prepareToPlay(). */
     juce::AudioBuffer<float> dryBuffer;
+
+    BandListenFilter bandListen;
+    bool wasListening = false;
 
     /** The sidechain, converted to the engine's channel layout (and M/S). */
     juce::AudioBuffer<float> detectionBuffer;
