@@ -58,3 +58,30 @@ target_link_libraries(ShaperFaux
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Unit tests: a small console app that exercises the DSP/modulation code
+# without needing a DAW. Run with:  ctest --test-dir build -C Release
+# ---------------------------------------------------------------------------
+if(MUSIC_PLUGINS_BUILD_TESTS)
+    juce_add_console_app(ShaperFauxTests PRODUCT_NAME "ShaperFauxTests")
+
+    file(GLOB shaperfaux_test_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp")
+    target_sources(ShaperFauxTests PRIVATE ${shaperfaux_test_sources})
+    target_include_directories(ShaperFauxTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+
+    target_compile_definitions(ShaperFauxTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0)
+
+    target_link_libraries(ShaperFauxTests
+        PRIVATE
+            juce::juce_data_structures
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+
+    add_test(NAME ShaperFauxTests COMMAND ShaperFauxTests)
+endif()
