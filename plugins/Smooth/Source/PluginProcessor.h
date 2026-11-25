@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Parameters/ParameterLayout.h"
 
 /**
     The audio side of Smooth.
@@ -35,6 +36,13 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
+    /** Our own Bypass parameter doubles as the host's bypass button, so the
+        host's bypass gets the same click-free crossfade. */
+    juce::AudioProcessorParameter* getBypassParameter() const override
+    {
+        return apvts.getParameter (ParamIDs::bypass);
+    }
+
     //==========================================================================
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -45,6 +53,25 @@ public:
     //==========================================================================
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
+
+    /** The complete plugin state as a ValueTree, used for the host's project
+        saving AND for preset files. Call from the message thread. */
+    juce::ValueTree getFullState();
+    void setFullState (const juce::ValueTree& state);
+
+    /** Fills in anything a state saved by an older version is missing, so old
+        projects and presets keep loading as the plugin grows. */
+    static juce::ValueTree migrateState (const juce::ValueTree& state, juce::AudioProcessorValueTreeState& apvts);
+
+    static inline const juce::Identifier stateVersionId { "stateVersion" };
+    static constexpr int currentStateVersion = 1;
+
+    //==========================================================================
+    /** Records parameter changes so the UI can offer Undo / Redo. */
+    juce::UndoManager undoManager;
+
+    /** All parameters + extra plugin state live in here. */
+    juce::AudioProcessorValueTreeState apvts;
 
 private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothProcessor)

@@ -6,7 +6,8 @@ SmoothProcessor::SmoothProcessor()
                           .withInput  ("Input",     juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output",    juce::AudioChannelSet::stereo(), true)
                           // Optional sidechain input (off until the user picks a source in Logic)
-                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false))
+                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
+      apvts (*this, &undoManager, "Smooth", ParameterLayout::create())
 {
 }
 
@@ -53,12 +54,58 @@ juce::AudioProcessorEditor* SmoothProcessor::createEditor()
     return new SmoothEditor (*this);
 }
 
-void SmoothProcessor::getStateInformation (juce::MemoryBlock&)
+//==============================================================================
+// The host calls these to save/restore the plugin with your Logic project.
+juce::ValueTree SmoothProcessor::getFullState()
 {
+    auto state = apvts.copyState();
+    state.setProperty (stateVersionId, currentStateVersion, nullptr);
+    return state;
 }
 
-void SmoothProcessor::setStateInformation (const void*, int)
+void SmoothProcessor::setFullState (const juce::ValueTree& state)
 {
+    if (! state.hasType (apvts.state.getType()))
+        return;
+
+    apvts.replaceState (migrateState (state, apvts));
+    undoManager.clearUndoHistory();   // undoing "into" another project makes no sense
+}
+
+juce::ValueTree SmoothProcessor::migrateState (const juce::ValueTree& source, juce::AudioProcessorValueTreeState& state)
+{
+    auto result = source.createCopy();
+
+    // Any parameter the saved state doesn't know about (added in a later
+    // version) gets its default value instead of whatever was there before.
+    for (auto* p : state.processor.getParameters())
+    {
+        auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (p);
+        if (withId == nullptr || result.getChildWithProperty ("id", withId->paramID).isValid())
+            continue;
+
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+        juce::ValueTree param ("PARAM");
+        param.setProperty ("id", withId->paramID, nullptr);
+        param.setProperty ("value", ranged != nullptr ? ranged->convertFrom0to1 (ranged->getDefaultValue()) : 0.0f, nullptr);
+        result.appendChild (param, nullptr);
+    }
+
+    // Future format changes go here, e.g. if (version < 2) { ...rename... }
+    result.setProperty (stateVersionId, currentStateVersion, nullptr);
+    return result;
+}
+
+void SmoothProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = getFullState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void SmoothProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        setFullState (juce::ValueTree::fromXml (*xml));
 }
 
 //==============================================================================
