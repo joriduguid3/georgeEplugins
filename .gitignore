@@ -1,0 +1,18 @@
+# Build output
+build/
+build-*/
+cmake-build-*/
+out/
+
+# CMake / IDE leftovers
+CMakeUserPresets.json
+.vscode/
+.idea/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+compile_commands.json
+.cache/
+
+# macOS
+.DS_Store
