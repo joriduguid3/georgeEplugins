@@ -1,13 +1,13 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 
 /**
     The audio side of ShaperFaux.
 
     A host (Logic, Ableton, ...) creates one of these per plugin instance and
-    calls processBlock() over and over on its real-time audio thread. For now
-    it simply passes audio straight through; later commits add the effects.
+    calls processBlock() over and over on its real-time audio thread.
 */
 class ShaperFauxProcessor : public juce::AudioProcessor
 {
@@ -45,6 +45,19 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    //==========================================================================
+    /** All parameters + extra plugin state live in here. */
+    juce::AudioProcessorValueTreeState apvts;
+
 private:
+    // Cached pointers to parameter values. Reading an atomic<float> is cheap
+    // and safe on the audio thread (no string lookups per block).
+    std::atomic<float>* inputGainParam  = nullptr;
+    std::atomic<float>* outputGainParam = nullptr;
+    std::atomic<float>* mixParam        = nullptr;
+
+    juce::dsp::Gain<float> inputGain, outputGain;
+    juce::dsp::DryWetMixer<float> dryWet;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShaperFauxProcessor)
 };

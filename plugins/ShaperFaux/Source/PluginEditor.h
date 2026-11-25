@@ -2,7 +2,13 @@
 
 #include "PluginProcessor.h"
 
-/** The plugin window. A placeholder for now; the real UI comes later. */
+/**
+    The plugin window.
+
+    Until the custom UI is built, we embed JUCE's GenericAudioProcessorEditor,
+    which automatically shows a slider/menu for every parameter. That lets you
+    try each new feature in Logic as soon as it is added.
+*/
 class ShaperFauxEditor : public juce::AudioProcessorEditor
 {
 public:
@@ -13,7 +19,8 @@ public:
     void resized() override;
 
 private:
-    [[maybe_unused]] ShaperFauxProcessor& processorRef;
+    ShaperFauxProcessor& processorRef;
+    juce::GenericAudioProcessorEditor genericEditor { processorRef };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShaperFauxEditor)
 };
