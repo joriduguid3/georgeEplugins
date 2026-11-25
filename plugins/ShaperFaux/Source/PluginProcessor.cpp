@@ -120,27 +120,33 @@ juce::AudioProcessorEditor* ShaperFauxProcessor::createEditor()
 // The host calls these to save/restore the plugin with your Logic project.
 // We serialise the APVTS ValueTree (all parameter values) plus an "Engine"
 // child (chain order + drawn shapes) to XML, then to binary.
-void ShaperFauxProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree ShaperFauxProcessor::getFullState()
 {
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName (ShaperEngine::engineTag), nullptr);
     state.appendChild (engine.toValueTree(), nullptr);
+    return state;
+}
 
-    if (auto xml = state.createXml())
+void ShaperFauxProcessor::setFullState (const juce::ValueTree& state)
+{
+    if (! state.hasType (apvts.state.getType()))
+        return;
+
+    engine.fromValueTree (state.getChildWithName (ShaperEngine::engineTag));
+    apvts.replaceState (state.createCopy());
+}
+
+void ShaperFauxProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = getFullState().createXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void ShaperFauxProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
-    {
-        if (xml->hasTagName (apvts.state.getType()))
-        {
-            auto state = juce::ValueTree::fromXml (*xml);
-            engine.fromValueTree (state.getChildWithName (ShaperEngine::engineTag));
-            apvts.replaceState (state);
-        }
-    }
+        setFullState (juce::ValueTree::fromXml (*xml));
 }
 
 //==============================================================================

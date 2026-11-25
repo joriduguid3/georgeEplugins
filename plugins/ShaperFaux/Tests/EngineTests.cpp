@@ -1,37 +1,11 @@
-#include "Parameters/ParameterLayout.h"
+#include "TestProcessor.h"
 
 /**
-    Runs the full Shaper engine outside of a DAW.
-
-    A tiny stand-in AudioProcessor owns the parameters, exactly like the real
-    plugin does. We then feed audio through and check the output is sane.
+    Runs the full Shaper engine outside of a DAW, feeding audio through and
+    checking the output is sane.
 */
 namespace
 {
-    struct TestProcessor : juce::AudioProcessor
-    {
-        TestProcessor() : apvts (*this, nullptr, "ShaperFaux", ParameterLayout::create()) {}
-
-        const juce::String getName() const override { return "Test"; }
-        void prepareToPlay (double, int) override {}
-        void releaseResources() override {}
-        void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
-        double getTailLengthSeconds() const override { return 0; }
-        bool acceptsMidi() const override { return false; }
-        bool producesMidi() const override { return false; }
-        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-        bool hasEditor() const override { return false; }
-        int getNumPrograms() override { return 1; }
-        int getCurrentProgram() override { return 0; }
-        void setCurrentProgram (int) override {}
-        const juce::String getProgramName (int) override { return {}; }
-        void changeProgramName (int, const juce::String&) override {}
-        void getStateInformation (juce::MemoryBlock&) override {}
-        void setStateInformation (const void*, int) override {}
-
-        juce::AudioProcessorValueTreeState apvts;
-    };
-
     void setParam (juce::AudioProcessorValueTreeState& apvts, const juce::String& id, float normalised)
     {
         if (auto* p = apvts.getParameter (id))

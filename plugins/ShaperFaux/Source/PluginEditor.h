@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "UI/PresetBar.h"
 
 /**
     The plugin window.
@@ -20,6 +21,7 @@ public:
 
 private:
     ShaperFauxProcessor& processorRef;
+    PresetBar presetBar { processorRef.presetManager };
     juce::GenericAudioProcessorEditor genericEditor { processorRef };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShaperFauxEditor)

@@ -35,7 +35,12 @@ public:
     explicit ShaperEngine (juce::AudioProcessorValueTreeState& apvts)
     {
         for (const auto& info : shaperInfos)
-            shapers[(size_t) toIndex (info.type)] = ShaperRegistry::create (info.type, apvts);
+        {
+            const auto i = (size_t) toIndex (info.type);
+            shapers[i] = ShaperRegistry::create (info.type, apvts);
+            if (shapers[i] != nullptr)
+                defaultShapes[i] = shapers[i]->getShape();   // remember for "Init"
+        }
 
         for (int i = 0; i < numShaperTypes; ++i)
             order[(size_t) i] = shaperTypeFromIndex (i);
@@ -209,6 +214,19 @@ public:
         orderSync.publish (order);
     }
 
+    /** Puts every shape and the chain order back to how they were at startup. */
+    void resetToDefaults()
+    {
+        for (size_t i = 0; i < shapers.size(); ++i)
+            if (shapers[i] != nullptr)
+                shapers[i]->setShape (defaultShapes[i]);
+
+        ChainOrder defaultOrder {};
+        for (int i = 0; i < numShaperTypes; ++i)
+            defaultOrder[(size_t) i] = shaperTypeFromIndex (i);
+        setOrder (defaultOrder);
+    }
+
     /** Moves one Shaper to a new slot in the chain. */
     void moveShaper (int fromSlot, int toSlot)
     {
@@ -343,6 +361,7 @@ private:
     }
 
     std::array<std::unique_ptr<Shaper>, numShaperTypes> shapers;
+    std::array<ModShape, numShaperTypes> defaultShapes;
 
     ChainOrder order {};          // message thread
     ChainOrder audioOrder {};     // audio thread

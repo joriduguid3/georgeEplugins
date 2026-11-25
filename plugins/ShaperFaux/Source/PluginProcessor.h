@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Engine/ShaperEngine.h"
+#include "Presets/PresetManager.h"
 
 /**
     The audio side of ShaperFaux.
@@ -46,12 +47,21 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    /** The complete plugin state (parameters + shapes + chain order) as a
+        ValueTree. Used for the host's project saving AND for preset files.
+        Call from the message thread. */
+    juce::ValueTree getFullState();
+    void setFullState (const juce::ValueTree& state);
+
     //==========================================================================
     /** All parameters + extra plugin state live in here. */
     juce::AudioProcessorValueTreeState apvts;
 
     /** The effect chain. Declared after apvts because it reads parameters. */
     ShaperEngine engine { apvts };
+
+    /** Preset + shape file handling (message thread only). */
+    PresetManager presetManager { *this, apvts, engine };
 
 private:
     TransportInfo readTransport() const;
