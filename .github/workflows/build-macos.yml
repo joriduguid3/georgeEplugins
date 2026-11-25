@@ -1,0 +1,30 @@
+# Builds the plugins on a GitHub-hosted Mac on every push and pull request,
+# runs the unit tests and validates the Audio Unit with auval.
+name: Build (macOS)
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-${{ hashFiles('cmake/FetchJUCE.cmake') }}
+
+      - name: Build, test and validate
+        run: ./scripts/build-and-validate-mac.sh
+
+      - name: Upload plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShaperFaux-macOS
+          path: |
+            build/plugins/ShaperFaux/ShaperFaux_artefacts/Release/AU
+            build/plugins/ShaperFaux/ShaperFaux_artefacts/Release/VST3

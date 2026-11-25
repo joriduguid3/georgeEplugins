@@ -29,12 +29,36 @@ cmake --build build --config Release
 Prefer Ninja or Makefiles? `cmake -B build -DCMAKE_BUILD_TYPE=Release` then
 `cmake --build build` works too.
 
+### One command: build, test, validate
+
+```bash
+./scripts/build-and-validate-mac.sh
+```
+
+This builds in Release, runs the unit tests and checks the Audio Unit with
+Apple's `auval` (the same validation Logic runs). The build also copies the
+plugins into `~/Library/Audio/Plug-Ins/Components` (AU) and `.../VST3`, so
+Logic finds them on its next scan.
+
+### Unit tests
+
+```bash
+ctest --test-dir build -C Release --output-on-failure
+```
+
+### If Logic doesn't show the plugin
+
+1. Run the validate script above and check `auval` passes.
+2. Logic Pro → Settings → Plug-in Manager → select ShaperFaux → **Reset & Rescan Selection**.
+
 ## Repository layout
 
 ```
 .
 ├── CMakeLists.txt     # top-level build: finds every plugins/*/CMakeLists.txt
 ├── cmake/             # shared CMake helpers (JUCE download)
+├── scripts/           # build/validate helpers
+├── .github/workflows/ # CI: builds + validates on a Mac for every push
 └── plugins/           # one folder per plugin
 ```
 
