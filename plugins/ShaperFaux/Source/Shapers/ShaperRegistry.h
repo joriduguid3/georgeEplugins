@@ -4,6 +4,7 @@
 #include "VolumeShaper.h"
 #include "FilterShaper.h"
 #include "DriveShaper.h"
+#include "CrushShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -39,6 +40,7 @@ namespace ShaperRegistry
             makeEntry<VolumeShaper> (ShaperType::volume),
             makeEntry<FilterShaper> (ShaperType::filter),
             makeEntry<DriveShaper> (ShaperType::drive),
+            makeEntry<CrushShaper> (ShaperType::crush),
         };
         return list;
     }
