@@ -5,6 +5,7 @@
 #include "Parameters/ParameterLayout.h"
 #include "Dsp/SuppressorEngine.h"
 #include "Dsp/BandListenFilter.h"
+#include "Core/AnalysisFeed.h"
 
 /**
     The audio side of Smooth.
@@ -80,6 +81,9 @@ public:
         it (for the UI's sidechain indicator). */
     std::atomic<bool> sidechainActive { false };
 
+    /** Reduction + spectrum for the graph (audio thread -> UI). */
+    AnalysisFeed analysisFeed;
+
     /** Band Listen (set by the UI, not saved): which band to hear (-1 = off)
         and whether to hear what is removed there (Delta) or the input (Solo). */
     std::atomic<int> listenBand { -1 };
@@ -122,6 +126,7 @@ private:
 
     BandListenFilter bandListen;
     bool wasListening = false;
+    int lastAnalysisCount = 0;
 
     /** The sidechain, converted to the engine's channel layout (and M/S). */
     juce::AudioBuffer<float> detectionBuffer;

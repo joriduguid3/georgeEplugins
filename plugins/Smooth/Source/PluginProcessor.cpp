@@ -96,6 +96,7 @@ void SmoothProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.applySettings (readEngineSettings());
     engine.setDepthCurve (readBands());
     engine.prepare (sampleRate, numChannels);
+    analysisFeed.prepare (engine.getBinHz(), engine.getNumBins());
     dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
     detectionBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
     bandListen.prepare (sampleRate);
@@ -259,6 +260,20 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 audio[ch][i] = processed + bypass * (d - processed);
             }
         }
+    }
+
+    // Hand the newest analysis to the graph (at most once per block).
+    if (engine.getAnalysisCount() != lastAnalysisCount)
+    {
+        lastAnalysisCount = engine.getAnalysisCount();
+        const float* reduction[SuppressorEngine::maxChannels] {};
+        const float* spectrum[SuppressorEngine::maxChannels] {};
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            reduction[ch] = engine.getReduction (ch);
+            spectrum[ch] = engine.getSpectrum (ch);
+        }
+        analysisFeed.publish (reduction, spectrum, numChannels);
     }
 
     // The sidechain channels (if any) must not leak into the output.

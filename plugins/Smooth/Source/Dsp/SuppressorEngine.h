@@ -209,6 +209,9 @@ public:
         }
     }
 
+    /** Goes up by one every analysis hop (lets callers notice new data). */
+    int getAnalysisCount() const noexcept { return analysisCount; }
+
     /** Current smoothed reduction (dB, positive = cut) of one channel. */
     const float* getReduction (int channel) const noexcept { return channels[(size_t) channel].smoother.get(); }
     /** Most recent detection spectrum (dB) of one channel. */
@@ -226,6 +229,8 @@ private:
 
     void analyse() noexcept
     {
+        ++analysisCount;
+
         // 1. Spectrum of the last fftSize samples of each channel's detection signal
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -293,6 +298,7 @@ private:
     double sampleRate = 48000.0;
     int numChannels = 2, fftOrder = 11, fftSize = 0, numBins = 0;
     float binHz = 1.0f, magnitudeScale = 1.0f;
+    int analysisCount = 0;
     int hop = 512, lookahead = 0, ringPos = 0, delayPos = 0, hopCounter = 0;
     bool linearPhase = false, modeValid = false;
     Settings settings;
