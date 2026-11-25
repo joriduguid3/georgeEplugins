@@ -9,14 +9,83 @@ SmoothProcessor::SmoothProcessor()
                           .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, &undoManager, "Smooth", ParameterLayout::create())
 {
+    using namespace ParamIDs;
+    params.mode        = params.get (apvts, mode);
+    params.depth       = params.get (apvts, depth);
+    params.detail      = params.get (apvts, detail);
+    params.attack      = params.get (apvts, attack);
+    params.release     = params.get (apvts, release);
+    params.maxCut      = params.get (apvts, maxCut);
+    params.detailTilt  = params.get (apvts, detailTilt);
+    params.attackTilt  = params.get (apvts, attackTilt);
+    params.releaseTilt = params.get (apvts, releaseTilt);
+    params.stereoMode  = params.get (apvts, stereoMode);
+    params.stereoLink  = params.get (apvts, stereoLink);
+    params.stereoFocus = params.get (apvts, stereoFocus);
+    params.wetTrim     = params.get (apvts, wetTrim);
+    params.mix         = params.get (apvts, mix);
+    params.outGain     = params.get (apvts, outGain);
+    params.bypass      = params.get (apvts, bypass);
+    params.delta       = params.get (apvts, delta);
+    params.quality     = params.get (apvts, quality);
+    params.phase       = params.get (apvts, phase);
+    params.lowLatency  = params.get (apvts, lowLatency);
+
+    // Latency can change when Quality / Phase / Low Latency are switched.
+    // Hosts must be told on the message thread, so we check a few times a second.
+    startTimerHz (5);
 }
 
-void SmoothProcessor::prepareToPlay (double, int)
+SuppressorEngine::Settings SmoothProcessor::readEngineSettings() const
 {
+    SuppressorEngine::Settings s;
+    s.detector.hardMode   = params.mode->load() > 0.5f;
+    s.detector.depth      = params.depth->load();
+    s.detector.detail     = params.detail->load();
+    s.detector.detailTilt = params.detailTilt->load();
+    s.detector.maxCutDb   = params.maxCut->load();
+    s.attackMs    = params.attack->load();
+    s.releaseMs   = params.release->load();
+    s.attackTilt  = params.attackTilt->load();
+    s.releaseTilt = params.releaseTilt->load();
+    s.quality     = juce::roundToInt (params.quality->load());
+    s.linearPhase = params.phase->load() > 0.5f;
+    s.lowLatency  = params.lowLatency->load() > 0.5f;
+    s.link        = params.stereoLink->load();
+    s.focus       = params.stereoFocus->load();
+    return s;
+}
+
+void SmoothProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    // Called before playback starts (and whenever sample rate / block size
+    // change). Allocate everything here, never inside processBlock().
+    const int numChannels = juce::jmax (1, getMainBusNumOutputChannels());
+    engine.applySettings (readEngineSettings());
+    engine.prepare (sampleRate, numChannels);
+    dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
+
+    for (auto* v : { &trimGain, &mixAmount, &outputGain, &bypassAmount, &deltaAmount })
+        v->reset (sampleRate, 0.03);   // 30 ms ramps: no zipper noise or clicks
+    trimGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.wetTrim->load()));
+    mixAmount.setCurrentAndTargetValue (params.mix->load());
+    outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
+    bypassAmount.setCurrentAndTargetValue (params.bypass->load());
+    deltaAmount.setCurrentAndTargetValue (params.delta->load());
+
+    setLatencySamples (engine.getLatencySamples());
 }
 
 void SmoothProcessor::releaseResources()
 {
+    engine.reset();
+}
+
+void SmoothProcessor::timerCallback()
+{
+    const int latency = engine.getLatencySamples();
+    if (latency != getLatencySamples())
+        setLatencySamples (latency);
 }
 
 bool SmoothProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -42,9 +111,78 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 {
     juce::ScopedNoDenormals noDenormals;
 
-    // Pass-through for now. The sidechain channels (if any) come after the
-    // main channels in `buffer`; they must not leak into the output.
+    // `buffer` holds ALL channels: main input/output first, then sidechain.
     auto mainBuffer = getBusBuffer (buffer, false, 0);
+    const int numChannels = juce::jmin (mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+    const bool midSide = numChannels == 2 && params.stereoMode->load() > 0.5f;
+
+    engine.applySettings (readEngineSettings());
+
+    trimGain.setTargetValue (juce::Decibels::decibelsToGain (params.wetTrim->load()));
+    mixAmount.setTargetValue (params.mix->load());
+    outputGain.setTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
+    bypassAmount.setTargetValue (params.bypass->load() > 0.5f ? 1.0f : 0.0f);
+    deltaAmount.setTargetValue (params.delta->load() > 0.5f ? 1.0f : 0.0f);
+
+    // Work through the buffer in chunks that fit our pre-allocated dry buffer
+    // (some hosts send bigger blocks than they announced).
+    for (int start = 0; start < mainBuffer.getNumSamples(); start += dryBuffer.getNumSamples())
+    {
+        const int n = juce::jmin (dryBuffer.getNumSamples(), mainBuffer.getNumSamples() - start);
+        float* audio[SuppressorEngine::maxChannels] {};
+        float* dry[SuppressorEngine::maxChannels] {};
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            audio[ch] = mainBuffer.getWritePointer (ch, start);
+            dry[ch] = dryBuffer.getWritePointer (ch);
+        }
+
+        // 1. L/R -> M/S (M = (L+R)/2, S = (L-R)/2) so the engine sees mid and side
+        if (midSide)
+            for (int i = 0; i < n; ++i)
+            {
+                const float l = audio[0][i], r = audio[1][i];
+                audio[0][i] = 0.5f * (l + r);
+                audio[1][i] = 0.5f * (l - r);
+            }
+
+        // 2. Detect + filter. Detection runs on the input itself.
+        engine.process (audio, audio, dry, n);
+
+        // 3. M/S -> L/R, for both wet and dry
+        if (midSide)
+            for (auto* bufs : { audio, dry })
+                for (int i = 0; i < n; ++i)
+                {
+                    const float m = bufs[0][i], sd = bufs[1][i];
+                    bufs[0][i] = m + sd;
+                    bufs[1][i] = m - sd;
+                }
+
+        // 4. Output stage, sample by sample so every ramp is smooth:
+        //    trim the wet -> mix with dry -> (or Delta: what was removed)
+        //    -> out gain -> soft bypass crossfade to the latency-aligned dry.
+        for (int i = 0; i < n; ++i)
+        {
+            const float trim = trimGain.getNextValue();
+            const float mix = mixAmount.getNextValue();
+            const float out = outputGain.getNextValue();
+            const float bypass = bypassAmount.getNextValue();
+            const float deltaMix = deltaAmount.getNextValue();
+
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const float d = dry[ch][i];
+                const float w = audio[ch][i];
+                const float normal = d + mix * (w * trim - d);
+                const float removed = d - w;
+                const float processed = (normal + deltaMix * (removed - normal)) * out;
+                audio[ch][i] = processed + bypass * (d - processed);
+            }
+        }
+    }
+
+    // The sidechain channels (if any) must not leak into the output.
     for (int ch = mainBuffer.getNumChannels(); ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 }

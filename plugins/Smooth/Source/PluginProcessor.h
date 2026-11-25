@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Parameters/ParameterLayout.h"
+#include "Dsp/SuppressorEngine.h"
 
 /**
     The audio side of Smooth.
@@ -12,7 +13,8 @@
       - "Sidechain": an optional extra input. Logic shows it as the Side Chain
         menu in the plugin header. Later commits use it to drive detection.
 */
-class SmoothProcessor : public juce::AudioProcessor
+class SmoothProcessor : public juce::AudioProcessor,
+                        private juce::Timer
 {
 public:
     SmoothProcessor();
@@ -73,6 +75,35 @@ public:
     /** All parameters + extra plugin state live in here. */
     juce::AudioProcessorValueTreeState apvts;
 
+    /** Reads the current parameter values into engine settings. */
+    SuppressorEngine::Settings readEngineSettings() const;
+
 private:
+    void timerCallback() override;
+
+    /** Cached pointers to parameter values: cheap, lock-free reads on the
+        audio thread (no string lookups per block). */
+    struct Params
+    {
+        std::atomic<float>* get (juce::AudioProcessorValueTreeState& s, const juce::String& id)
+        {
+            auto* p = s.getRawParameterValue (id);
+            jassert (p != nullptr);
+            return p;
+        }
+
+        std::atomic<float> *mode, *depth, *detail, *attack, *release, *maxCut,
+                           *detailTilt, *attackTilt, *releaseTilt,
+                           *stereoMode, *stereoLink, *stereoFocus,
+                           *wetTrim, *mix, *outGain, *bypass, *delta,
+                           *quality, *phase, *lowLatency;
+    } params;
+
+    SuppressorEngine engine;
+
+    /** Holds the latency-aligned dry signal. Sized in prepareToPlay(). */
+    juce::AudioBuffer<float> dryBuffer;
+
+    juce::SmoothedValue<float> trimGain, mixAmount, outputGain, bypassAmount, deltaAmount;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothProcessor)
 };
