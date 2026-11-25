@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Builds every plugin in Release, runs the unit tests, and validates the
-# ShaperFaux Audio Unit with Apple's `auval` tool (the same check Logic Pro
-# runs when it scans plugins).
+# Audio Units (ShaperFaux, Smooth) with Apple's `auval` tool (the same check
+# Logic Pro runs when it scans plugins).
 #
 # Usage (from the repository root):
 #   ./scripts/build-and-validate-mac.sh
@@ -31,6 +31,10 @@ echo "==> Validating with auval"
 # (these match the codes in plugins/ShaperFaux/CMakeLists.txt).
 auval -v aumf Shfx Mplg
 
+# Smooth: type 'aufx' = plain effect, subtype 'Smth', manufacturer 'Mplg'
+# (codes in plugins/Smooth/CMakeLists.txt).
+auval -v aufx Smth Mplg
+
 echo
-echo "All good. Open Logic Pro and look for ShaperFaux under"
+echo "All good. Open Logic Pro and look for ShaperFaux and Smooth under"
 echo "Audio FX > Audio Units > Music Plugins."
