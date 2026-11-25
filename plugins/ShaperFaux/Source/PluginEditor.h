@@ -1,28 +1,44 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "UI/Theme.h"
 #include "UI/PresetBar.h"
+#include "UI/ChainList.h"
+#include "UI/ShaperPanel.h"
+#include "UI/GlobalPanel.h"
 
 /**
     The plugin window.
 
-    Until the custom UI is built, we embed JUCE's GenericAudioProcessorEditor,
-    which automatically shows a slider/menu for every parameter. That lets you
-    try each new feature in Logic as soon as it is added.
+        +---------------------------------------------------------------+
+        | ShaperFaux            [<] [ preset name ] [>] [Save]          |
+        +-----------+---------------------------------------------------+
+        | Chain     |  Selected Shaper: shape editor + controls         |
+        | (order,   |                                                   |
+        |  on/off)  |                                                   |
+        +-----------+---------------------------------------------------+
+        |  global settings                                              |
+        +---------------------------------------------------------------+
 */
 class ShaperFauxEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit ShaperFauxEditor (ShaperFauxProcessor&);
-    ~ShaperFauxEditor() override = default;
+    ~ShaperFauxEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     ShaperFauxProcessor& processorRef;
+    ShaperFauxLookAndFeel lookAndFeel;
+
     PresetBar presetBar { processorRef.presetManager };
-    juce::GenericAudioProcessorEditor genericEditor { processorRef };
+    ShaperPanel shaperPanel { processorRef };
+    ChainList chainList { processorRef, [this] (ShaperType t) { shaperPanel.setShaper (t); } };
+    GlobalPanel globalPanel { processorRef };
+
+    juce::TooltipWindow tooltips { this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ShaperFauxEditor)
 };

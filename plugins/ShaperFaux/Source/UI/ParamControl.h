@@ -54,9 +54,31 @@ public:
             slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 16);
             slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
             sliderAttachment = std::make_unique<APVTS::SliderAttachment> (state, paramId, slider);
+
+            // Show tidy numbers ("1.2 kHz", "-6.0 dB") instead of raw floats.
+            // Must be set AFTER the attachment, which installs its own formatter.
+            auto defaultText = slider.textFromValueFunction;
+            slider.textFromValueFunction = [defaultText, unit = param->getLabel()] (double v)
+            {
+                const auto text = defaultText ? defaultText (v) : juce::String (v);
+                return text.containsChar ('%') ? text : formatValue (v, unit);
+            };
+            slider.updateText();
             addAndMakeVisible (slider);
             addAndMakeVisible (label);
         }
+    }
+
+    /** Rounds sensibly for display: 3 significant-ish digits plus the unit. */
+    static juce::String formatValue (double v, const juce::String& unit)
+    {
+        if (unit == "Hz" && std::abs (v) >= 1000.0)
+            return juce::String (v / 1000.0, 2) + " kHz";
+
+        const double mag = std::abs (v);
+        const int decimals = mag >= 100.0 ? 0 : (mag >= 10.0 ? 1 : 2);
+        auto text = juce::String (v, decimals);
+        return unit.isEmpty() ? text : text + " " + unit;
     }
 
     static constexpr int preferredWidth = 76;
