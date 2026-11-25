@@ -6,6 +6,7 @@ Each plugin lives in its own folder under `plugins/`.
 | Plugin | Formats | Description |
 | --- | --- | --- |
 | [ShaperFaux](plugins/ShaperFaux) | AU, VST3, Standalone | Multi-effect modulation plugin |
+| [Smooth](plugins/Smooth) | AU, VST3, Standalone | Dynamic resonance suppressor |
 
 ## Requirements (macOS)
 
