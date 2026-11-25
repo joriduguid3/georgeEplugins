@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Engine/ShaperEngine.h"
 
 /**
     The audio side of ShaperFaux.
@@ -49,7 +50,12 @@ public:
     /** All parameters + extra plugin state live in here. */
     juce::AudioProcessorValueTreeState apvts;
 
+    /** The effect chain. Declared after apvts because it reads parameters. */
+    ShaperEngine engine { apvts };
+
 private:
+    TransportInfo readTransport() const;
+
     // Cached pointers to parameter values. Reading an atomic<float> is cheap
     // and safe on the audio thread (no string lookups per block).
     std::atomic<float>* inputGainParam  = nullptr;

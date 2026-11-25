@@ -14,9 +14,33 @@ namespace ParamIDs
     // Hosts use it to keep old automation working.
     inline constexpr int version = 1;
 
+    // Global
     inline const juce::String inputGain  { "in_gain" };
     inline const juce::String outputGain { "out_gain" };
     inline const juce::String mix        { "mix" };
+
+    // Envelope follower (shared by every Shaper that uses "Envelope" as its source)
+    inline const juce::String envAttack      { "env_atk" };
+    inline const juce::String envRelease     { "env_rel" };
+    inline const juce::String envSensitivity { "env_sens" };
+
+    /** Per-Shaper parameters are named "<key>_<suffix>", e.g. "vol_depth". */
+    namespace ShaperSuffix
+    {
+        inline constexpr const char* enabled  = "on";
+        inline constexpr const char* mix      = "mix";
+        inline constexpr const char* depth    = "depth";
+        inline constexpr const char* source   = "src";
+        inline constexpr const char* sync     = "sync";
+        inline constexpr const char* division = "div";
+        inline constexpr const char* rate     = "rate";
+        inline constexpr const char* phase    = "phase";
+    }
+
+    inline juce::String forShaper (const char* key, const char* suffix)
+    {
+        return juce::String (key) + "_" + suffix;
+    }
 
     /** Helper that turns an ID into the versioned form JUCE wants. */
     inline juce::ParameterID make (const juce::String& id) { return { id, version }; }

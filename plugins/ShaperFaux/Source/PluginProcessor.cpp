@@ -27,11 +27,14 @@ void ShaperFauxProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     outputGain.setRampDurationSeconds (0.02);
 
     dryWet.prepare (spec);
+
+    engine.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
 }
 
 void ShaperFauxProcessor::releaseResources()
 {
     dryWet.reset();
+    engine.reset();
 }
 
 bool ShaperFauxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -64,12 +67,34 @@ void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     dryWet.setWetMixProportion (mixParam->load());
     dryWet.pushDrySamples (block);
 
-    // 3. (effects will be processed here)
+    // 3. The Shaper chain
+    engine.process (buffer, readTransport());
 
     // 4. Blend dry and wet, then output gain
     dryWet.mixWetSamples (block);
     outputGain.setGainDecibels (outputGainParam->load());
     outputGain.process (context);
+}
+
+/** Copies tempo / position / time signature from the host into a TransportInfo. */
+TransportInfo ShaperFauxProcessor::readTransport() const
+{
+    TransportInfo t;
+
+    if (auto* playHead = getPlayHead())
+    {
+        if (auto pos = playHead->getPosition())
+        {
+            if (auto bpm = pos->getBpm())
+                t.bpm = *bpm;
+            if (auto ppq = pos->getPpqPosition())
+                t.ppqPosition = *ppq;
+            if (auto sig = pos->getTimeSignature())
+                t.quarterNotesPerBar = sig->numerator * 4.0 / juce::jmax (1, sig->denominator);
+            t.isPlaying = pos->getIsPlaying();
+        }
+    }
+    return t;
 }
 
 juce::AudioProcessorEditor* ShaperFauxProcessor::createEditor()
@@ -79,10 +104,14 @@ juce::AudioProcessorEditor* ShaperFauxProcessor::createEditor()
 
 //==============================================================================
 // The host calls these to save/restore the plugin with your Logic project.
-// We serialise the whole APVTS ValueTree to XML, then to binary.
+// We serialise the APVTS ValueTree (all parameter values) plus an "Engine"
+// child (chain order + drawn shapes) to XML, then to binary.
 void ShaperFauxProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    state.removeChild (state.getChildWithName (ShaperEngine::engineTag), nullptr);
+    state.appendChild (engine.toValueTree(), nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -90,8 +119,14 @@ void ShaperFauxProcessor::getStateInformation (juce::MemoryBlock& destData)
 void ShaperFauxProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
+    {
         if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+        {
+            auto state = juce::ValueTree::fromXml (*xml);
+            engine.fromValueTree (state.getChildWithName (ShaperEngine::engineTag));
+            apvts.replaceState (state);
+        }
+    }
 }
 
 //==============================================================================

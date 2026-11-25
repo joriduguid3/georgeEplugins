@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "ParamIDs.h"
+#include "../Engine/ShaperEngine.h"
 
 /**
     Builds the list of every parameter the plugin exposes to the host.
@@ -37,6 +38,7 @@ namespace ParameterLayout
     {
         juce::AudioProcessorValueTreeState::ParameterLayout layout;
         addGlobalParameters (layout);
+        ShaperEngine::addParameters (layout);   // envelope follower + every Shaper
         return layout;
     }
 }
