@@ -24,6 +24,9 @@ namespace ParamIDs
     inline const juce::String envRelease     { "env_rel" };
     inline const juce::String envSensitivity { "env_sens" };
 
+    // Triggering: how sensitive audio/sidechain transient detection is
+    inline const juce::String triggerSensitivity { "trig_sens" };
+
     // Multiband crossover frequencies
     inline const juce::String crossoverLow  { "xover_low" };
     inline const juce::String crossoverHigh { "xover_high" };
@@ -40,6 +43,8 @@ namespace ParamIDs
         inline constexpr const char* rate     = "rate";
         inline constexpr const char* phase    = "phase";
         inline constexpr const char* band     = "band";
+        inline constexpr const char* trigger  = "trig";
+        inline constexpr const char* loop     = "loop";
     }
 
     inline juce::String forShaper (const char* key, const char* suffix)

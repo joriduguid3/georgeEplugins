@@ -8,6 +8,19 @@
 #include "../Modulation/Lfo.h"
 
 /**
+    Everything a Shaper's modulation can listen to, for one block.
+    Any pointer may be nullptr (e.g. no sidechain connected).
+*/
+struct ModInputs
+{
+    const float* envelope = nullptr;            // input loudness, 0..1 per sample
+    const float* sidechainEnvelope = nullptr;   // sidechain loudness, 0..1 per sample
+    const uint8_t* midiTriggers = nullptr;      // 1 where a MIDI note starts
+    const uint8_t* audioTriggers = nullptr;     // 1 where the input has a transient
+    const uint8_t* sidechainTriggers = nullptr; // 1 where the sidechain has a transient
+};
+
+/**
     Base class for all 11 effects ("Shapers").
 
     A Shaper = one audio effect + its own modulation. Every block it:
@@ -30,7 +43,15 @@
 class Shaper
 {
 public:
-    enum class ModSource { lfo = 0, envelope };
+    enum class ModSource { lfo = 0, envelope, sidechain };
+
+    /** What restarts the LFO.
+        sync      : locked to the song position (default)
+        free      : runs continuously, never restarts
+        midi      : restarts on every MIDI note-on
+        audio     : restarts on every transient in the input
+        sidechain : restarts on every transient in the sidechain input */
+    enum class Trigger { sync = 0, free, midi, audio, sidechain };
 
     /** Which part of the spectrum this Shaper processes. */
     enum class Band { full = 0, low, mid, high };
@@ -47,6 +68,8 @@ public:
         rateParam     = getParam (ParamIDs::ShaperSuffix::rate);
         phaseParam    = getParam (ParamIDs::ShaperSuffix::phase);
         bandParam     = getParam (ParamIDs::ShaperSuffix::band);
+        triggerParam  = getParam (ParamIDs::ShaperSuffix::trigger);
+        loopParam     = getParam (ParamIDs::ShaperSuffix::loop);
 
         setShape (ModShape::sine());
         shapeSync.fetch (audioTable);
@@ -75,7 +98,7 @@ public:
         group.addChild (std::make_unique<AudioParameterFloat> (id (ParamIDs::ShaperSuffix::depth), "Depth",
                                                                NormalisableRange<float> (0.0f, 1.0f), 1.0f, percent));
         group.addChild (std::make_unique<AudioParameterChoice> (id (ParamIDs::ShaperSuffix::source), "Source",
-                                                                StringArray { "LFO", "Envelope" }, 0));
+                                                                StringArray { "LFO", "Envelope", "Sidechain" }, 0));
         group.addChild (std::make_unique<AudioParameterBool> (id (ParamIDs::ShaperSuffix::sync), "Sync", true));
         group.addChild (std::make_unique<AudioParameterChoice> (id (ParamIDs::ShaperSuffix::division), "Division",
                                                                 TempoDivisions::names(), TempoDivisions::defaultIndex));
@@ -86,6 +109,9 @@ public:
                                                                NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent));
         group.addChild (std::make_unique<AudioParameterChoice> (id (ParamIDs::ShaperSuffix::band), "Band",
                                                                 StringArray { "Full", "Low", "Mid", "High" }, 0));
+        group.addChild (std::make_unique<AudioParameterChoice> (id (ParamIDs::ShaperSuffix::trigger), "Trigger",
+                                                                StringArray { "Sync", "Free", "MIDI", "Audio", "Sidechain" }, 0));
+        group.addChild (std::make_unique<AudioParameterBool> (id (ParamIDs::ShaperSuffix::loop), "Loop", true));
     }
 
     //==========================================================================
@@ -127,9 +153,9 @@ public:
         resetEffect();
     }
 
-    /** Processes numSamples of buffer in place. envelope may be nullptr. */
+    /** Processes numSamples of buffer in place. */
     void process (juce::AudioBuffer<float>& buffer, int numSamples,
-                  const TransportInfo& transport, const float* envelope)
+                  const TransportInfo& transport, const ModInputs& inputs)
     {
         mixSmoothed.setTargetValue (isEnabled() ? mixParam->load() : 0.0f);
 
@@ -145,7 +171,7 @@ public:
         }
         idle = false;
 
-        renderModulation (numSamples, transport, envelope);
+        renderModulation (numSamples, transport, inputs);
 
         const int numChannels = juce::jmin (buffer.getNumChannels(), dryBuffer.getNumChannels());
         for (int ch = 0; ch < numChannels; ++ch)
@@ -221,8 +247,18 @@ protected:
     double sampleRate = 44100.0;
 
 private:
-    void renderModulation (int numSamples, const TransportInfo& transport, const float* envelope)
+    void renderModulation (int numSamples, const TransportInfo& transport, const ModInputs& inputs)
     {
+        const auto trigger = (Trigger) (int) triggerParam->load();
+        const bool retriggered = trigger == Trigger::midi || trigger == Trigger::audio || trigger == Trigger::sidechain;
+        lfo.setLockToSong (trigger == Trigger::sync);
+        lfo.setLooping (! retriggered || loopParam->load() > 0.5f);
+
+        const uint8_t* triggers = trigger == Trigger::midi      ? inputs.midiTriggers
+                                : trigger == Trigger::audio     ? inputs.audioTriggers
+                                : trigger == Trigger::sidechain ? inputs.sidechainTriggers
+                                                                : nullptr;
+
         lfo.setSynced (syncParam->load() > 0.5f);
         lfo.setDivision ((int) divisionParam->load());
         lfo.setRateHz (rateParam->load());
@@ -232,7 +268,10 @@ private:
         shapeSync.fetch (audioTable);   // pick up a newly drawn shape, if any
 
         const auto source = (ModSource) (int) sourceParam->load();
-        const bool useEnvelope = source == ModSource::envelope && envelope != nullptr;
+        const float* envelope = source == ModSource::envelope  ? inputs.envelope
+                              : source == ModSource::sidechain ? inputs.sidechainEnvelope
+                                                               : nullptr;
+        const bool useEnvelope = envelope != nullptr;
         const float neutral = neutralModValue();
         const bool followPhase = neutralFollowsPhase();
         depthSmoothed.setTargetValue (depthParam->load());
@@ -240,6 +279,9 @@ private:
         float x = 0.0f, value = 0.0f;
         for (int i = 0; i < numSamples; ++i)
         {
+            if (triggers != nullptr && triggers[i] != 0)
+                lfo.retrigger();
+
             const float phase = lfo.next();
             // In Envelope mode the drawn shape works as a response curve:
             // x-axis = input loudness, y-axis = modulation amount.
@@ -267,6 +309,8 @@ private:
     std::atomic<float>* rateParam     = nullptr;
     std::atomic<float>* phaseParam    = nullptr;
     std::atomic<float>* bandParam     = nullptr;
+    std::atomic<float>* triggerParam  = nullptr;
+    std::atomic<float>* loopParam     = nullptr;
 
     ModShape shape;                          // message thread copy
     RealtimeSync<ModShape::Table> shapeSync; // hand-over to audio thread

@@ -2,6 +2,7 @@
 
 #include "../Shapers/ShaperRegistry.h"
 #include "../Modulation/EnvelopeFollower.h"
+#include "../Modulation/TransientDetector.h"
 #include "MultibandSplitter.h"
 
 /**
@@ -9,7 +10,8 @@
 
     Signal flow for one block:
 
-        input --> [envelope follower measures loudness]
+        input --> [envelope followers + transient detectors measure input,
+                   sidechain; MIDI note-ons are collected as triggers]
               --> split into Low / Mid / High (only if any Shaper uses a band)
                     Low : band Shapers in chain order
                     Mid : band Shapers in chain order
@@ -44,6 +46,7 @@ public:
         envSensitivity = apvts.getRawParameterValue (ParamIDs::envSensitivity);
         crossoverLow   = apvts.getRawParameterValue (ParamIDs::crossoverLow);
         crossoverHigh  = apvts.getRawParameterValue (ParamIDs::crossoverHigh);
+        triggerSens    = apvts.getRawParameterValue (ParamIDs::triggerSensitivity);
     }
 
     /** Parameters owned by the engine (envelope follower + all Shapers). */
@@ -60,6 +63,11 @@ public:
                                                               NormalisableRange<float> (-24.0f, 24.0f), 0.0f,
                                                               AudioParameterFloatAttributes().withLabel ("dB")));
         layout.add (std::move (env));
+
+        auto trig = std::make_unique<AudioProcessorParameterGroup> ("trigger", "Triggering", " | ");
+        trig->addChild (std::make_unique<AudioParameterFloat> (ParamIDs::make (ParamIDs::triggerSensitivity), "Transient Threshold",
+                                                               NormalisableRange<float> (0.0f, 1.0f), 0.4f));
+        layout.add (std::move (trig));
 
         auto bands = std::make_unique<AudioProcessorParameterGroup> ("bands", "Multiband", " | ");
         auto hz = AudioParameterFloatAttributes().withLabel ("Hz");
@@ -80,7 +88,15 @@ public:
     {
         maxBlockSize = juce::jmax (1, maxBlock);
         envelopeFollower.prepare (sampleRate);
+        sidechainFollower.prepare (sampleRate);
+        inputTransients.prepare (sampleRate);
+        sidechainTransients.prepare (sampleRate);
+
         envelopeBuffer.assign ((size_t) maxBlockSize, 0.0f);
+        sidechainEnvelopeBuffer.assign ((size_t) maxBlockSize, 0.0f);
+        midiTriggers.assign ((size_t) maxBlockSize, 0);
+        audioTriggers.assign ((size_t) maxBlockSize, 0);
+        sidechainTriggers.assign ((size_t) maxBlockSize, 0);
 
         splitter.prepare (sampleRate, maxBlockSize, numChannels);
         for (auto& b : bandBuffers)
@@ -97,19 +113,32 @@ public:
     void reset()
     {
         envelopeFollower.reset();
+        sidechainFollower.reset();
+        inputTransients.reset();
+        sidechainTransients.reset();
         splitter.reset();
         for (auto& s : shapers)
             if (s != nullptr)
                 s->reset();
     }
 
-    void process (juce::AudioBuffer<float>& buffer, const TransportInfo& transport)
+    /** Processes `buffer` in place. sidechain and midi are optional. */
+    void process (juce::AudioBuffer<float>& buffer, const TransportInfo& transport,
+                  const juce::AudioBuffer<float>* sidechain = nullptr, const juce::MidiBuffer* midi = nullptr)
     {
         orderSync.fetch (audioOrder);
 
-        envelopeFollower.setAttackMs (envAttack->load());
-        envelopeFollower.setReleaseMs (envRelease->load());
-        envelopeFollower.setSensitivityDb (envSensitivity->load());
+        for (auto* f : { &envelopeFollower, &sidechainFollower })
+        {
+            f->setAttackMs (envAttack->load());
+            f->setReleaseMs (envRelease->load());
+            f->setSensitivityDb (envSensitivity->load());
+        }
+        inputTransients.setThreshold (triggerSens->load());
+        sidechainTransients.setThreshold (triggerSens->load());
+
+        if (sidechain != nullptr && sidechain->getNumChannels() == 0)
+            sidechain = nullptr;
         splitter.setCrossovers (crossoverLow->load(), crossoverHigh->load());
 
         // Only split into bands when something actually uses them: the
@@ -130,7 +159,17 @@ public:
             const int n = juce::jmin (maxBlockSize, total - start);
             juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(), numChannels, start, n);
 
-            measureEnvelope (chunk, n);
+            measureInputs (chunk, n, sidechain, start, midi);
+
+            ModInputs inputs;
+            inputs.envelope = envelopeBuffer.data();
+            inputs.audioTriggers = audioTriggers.data();
+            inputs.midiTriggers = midiTriggers.data();
+            if (sidechain != nullptr)
+            {
+                inputs.sidechainEnvelope = sidechainEnvelopeBuffer.data();
+                inputs.sidechainTriggers = sidechainTriggers.data();
+            }
 
             if (needsBands)
             {
@@ -139,7 +178,7 @@ public:
                 for (int b = 0; b < MultibandSplitter::numBands; ++b)
                 {
                     juce::AudioBuffer<float> band (bandBuffers[(size_t) b].getArrayOfWritePointers(), numChannels, 0, n);
-                    runChain (band, n, chunkTransport, (Shaper::Band) (b + 1));
+                    runChain (band, n, chunkTransport, inputs, (Shaper::Band) (b + 1));
                 }
 
                 // Recombine: chunk = low + mid + high
@@ -151,7 +190,7 @@ public:
                 }
             }
 
-            runChain (chunk, n, chunkTransport, Shaper::Band::full);
+            runChain (chunk, n, chunkTransport, inputs, Shaper::Band::full);
 
             chunkTransport.ppqPosition += n * transport.bpm / 60.0 / currentSampleRate;
         }
@@ -247,12 +286,13 @@ public:
 
 private:
     /** Runs every Shaper assigned to `band`, in chain order. */
-    void runChain (juce::AudioBuffer<float>& audio, int n, const TransportInfo& transport, Shaper::Band band)
+    void runChain (juce::AudioBuffer<float>& audio, int n, const TransportInfo& transport,
+                   const ModInputs& inputs, Shaper::Band band)
     {
         for (auto t : audioOrder)
             if (auto* s = shapers[(size_t) toIndex (t)].get())
                 if (s->getBand() == band)
-                    s->process (audio, n, transport, envelopeBuffer.data());
+                    s->process (audio, n, transport, inputs);
     }
 
     bool anyActiveBandShaper() const
@@ -263,16 +303,42 @@ private:
         return false;
     }
 
-    void measureEnvelope (const juce::AudioBuffer<float>& chunk, int n)
+    static float monoSample (const juce::AudioBuffer<float>& b, int index)
     {
-        const int numChannels = chunk.getNumChannels();
-        const float scale = numChannels > 0 ? 1.0f / (float) numChannels : 0.0f;
+        const int numChannels = b.getNumChannels();
+        float sum = 0.0f;
+        for (int ch = 0; ch < numChannels; ++ch)
+            sum += b.getSample (ch, index);
+        return numChannels > 0 ? sum / (float) numChannels : 0.0f;
+    }
+
+    /** Fills the envelope and trigger buffers for one chunk. */
+    void measureInputs (const juce::AudioBuffer<float>& chunk, int n,
+                        const juce::AudioBuffer<float>* sidechain, int chunkStart, const juce::MidiBuffer* midi)
+    {
         for (int i = 0; i < n; ++i)
         {
-            float mono = 0.0f;
-            for (int ch = 0; ch < numChannels; ++ch)
-                mono += chunk.getSample (ch, i);
-            envelopeBuffer[(size_t) i] = envelopeFollower.process (mono * scale);
+            const float mono = monoSample (chunk, i);
+            envelopeBuffer[(size_t) i] = envelopeFollower.process (mono);
+            audioTriggers[(size_t) i] = inputTransients.process (mono) ? 1 : 0;
+
+            if (sidechain != nullptr)
+            {
+                const float sc = monoSample (*sidechain, chunkStart + i);
+                sidechainEnvelopeBuffer[(size_t) i] = sidechainFollower.process (sc);
+                sidechainTriggers[(size_t) i] = sidechainTransients.process (sc) ? 1 : 0;
+            }
+        }
+
+        std::fill (midiTriggers.begin(), midiTriggers.begin() + n, uint8_t (0));
+        if (midi != nullptr)
+        {
+            for (const auto metadata : *midi)
+            {
+                const int pos = metadata.samplePosition - chunkStart;
+                if (pos >= 0 && pos < n && metadata.getMessage().isNoteOn())
+                    midiTriggers[(size_t) pos] = 1;
+            }
         }
     }
 
@@ -284,6 +350,12 @@ private:
 
     EnvelopeFollower envelopeFollower;
     std::vector<float> envelopeBuffer;
+
+    EnvelopeFollower sidechainFollower;
+    std::vector<float> sidechainEnvelopeBuffer;
+    TransientDetector inputTransients, sidechainTransients;
+    std::vector<uint8_t> midiTriggers, audioTriggers, sidechainTriggers;
+    std::atomic<float>* triggerSens = nullptr;
     std::atomic<float>* envAttack = nullptr;
     std::atomic<float>* envRelease = nullptr;
     std::atomic<float>* envSensitivity = nullptr;

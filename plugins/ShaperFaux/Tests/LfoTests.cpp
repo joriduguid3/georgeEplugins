@@ -66,3 +66,31 @@ struct LfoTests : juce::UnitTest
 };
 
 static LfoTests lfoTests;
+
+struct LfoOneShotTests : juce::UnitTest
+{
+    LfoOneShotTests() : juce::UnitTest ("Lfo one-shot", "ShaperFaux") {}
+
+    void runTest() override
+    {
+        beginTest ("One-shot holds at the end until retriggered");
+        Lfo lfo;
+        lfo.prepare (1000.0);
+        lfo.setSynced (false);
+        lfo.setRateHz (10.0f);     // 100 samples per cycle
+        lfo.setLooping (false);
+        lfo.reset();
+        lfo.beginBlock ({});
+
+        expectEquals (lfo.next(), 1.0f);   // idle until first trigger
+        lfo.retrigger();
+        expectEquals (lfo.next(), 0.0f);
+        for (int i = 0; i < 150; ++i)
+            lfo.next();
+        expectEquals (lfo.next(), 1.0f);   // finished, holding
+        lfo.retrigger();
+        expectLessThan (lfo.next(), 0.01f);
+    }
+};
+
+static LfoOneShotTests lfoOneShotTests;

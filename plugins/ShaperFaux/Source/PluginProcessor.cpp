@@ -4,8 +4,10 @@
 
 ShaperFauxProcessor::ShaperFauxProcessor()
     : AudioProcessor (BusesProperties()
-                          .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                          .withInput  ("Input",     juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output",    juce::AudioChannelSet::stereo(), true)
+                          // Optional sidechain input (off until the user picks a source in Logic)
+                          .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "ShaperFaux", ParameterLayout::create())
 {
     inputGainParam  = apvts.getRawParameterValue (ParamIDs::inputGain);
@@ -39,24 +41,36 @@ void ShaperFauxProcessor::releaseResources()
 
 bool ShaperFauxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    // We support mono->mono and stereo->stereo. Input and output must match.
+    // Main bus: mono->mono or stereo->stereo. Input and output must match.
     const auto& out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
+    if (layouts.getMainInputChannelSet() != out)
+        return false;
 
-    return layouts.getMainInputChannelSet() == out;
+    // Sidechain bus: disabled, mono or stereo.
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto& sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
-void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     // Prevents tiny "denormal" numbers from eating CPU in filters/reverbs.
     juce::ScopedNoDenormals noDenormals;
 
-    // Clear any output channels that have no matching input channel.
-    for (auto ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-        buffer.clear (ch, 0, buffer.getNumSamples());
+    // `buffer` holds ALL channels: main input/output first, then sidechain.
+    // getBusBuffer() gives us views of each part without copying.
+    auto mainBuffer = getBusBuffer (buffer, false, 0);
 
-    juce::dsp::AudioBlock<float> block (buffer);
+    const bool hasSidechain = getBusCount (true) > 1 && getBus (true, 1)->isEnabled();
+    auto sidechainBuffer = hasSidechain ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+
+    juce::dsp::AudioBlock<float> block (mainBuffer);
     juce::dsp::ProcessContextReplacing<float> context (block);
 
     // 1. Input gain
@@ -68,7 +82,7 @@ void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     dryWet.pushDrySamples (block);
 
     // 3. The Shaper chain
-    engine.process (buffer, readTransport());
+    engine.process (mainBuffer, readTransport(), hasSidechain ? &sidechainBuffer : nullptr, &midi);
 
     // 4. Blend dry and wet, then output gain
     dryWet.mixWetSamples (block);
