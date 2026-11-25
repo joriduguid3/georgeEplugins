@@ -345,6 +345,26 @@ void SmoothProcessor::setStateInformation (const void* data, int sizeInBytes)
 }
 
 //==============================================================================
+void SmoothProcessor::switchToSlot (int slot)
+{
+    slot = juce::jlimit (0, 1, slot);
+    if (slot == activeSlot)
+        return;
+
+    abSlots[(size_t) activeSlot] = getFullState();
+    activeSlot = slot;
+
+    // (Switching clears the undo history: undo works within one slot.)
+    if (abSlots[(size_t) slot].isValid())
+        apvts.replaceState (abSlots[(size_t) slot].createCopy());
+}
+
+void SmoothProcessor::copyToOtherSlot()
+{
+    abSlots[(size_t) (1 - activeSlot)] = getFullState();
+}
+
+//==============================================================================
 // JUCE calls this to create new instances of the plugin.
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

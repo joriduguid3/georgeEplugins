@@ -93,6 +93,17 @@ public:
     /** Factory/user presets, favourites, default preset (message thread only). */
     PresetManager presetManager { *this, apvts };
 
+    //==========================================================================
+    // A/B comparison: two complete setups you can flip between.
+    // (Message thread only. Not saved with the project.)
+
+    /** Stores the current setup in the active slot and loads the other one.
+        The first time you switch to an empty slot it starts as a copy. */
+    void switchToSlot (int slot);
+    /** Copies the current setup into the other slot. */
+    void copyToOtherSlot();
+    int getActiveSlot() const noexcept { return activeSlot; }
+
     /** Reads the current parameter values into engine settings. */
     SuppressorEngine::Settings readEngineSettings() const;
 
@@ -101,6 +112,9 @@ public:
 
 private:
     void timerCallback() override;
+
+    std::array<juce::ValueTree, 2> abSlots;
+    int activeSlot = 0;
 
     /** Cached pointers to parameter values: cheap, lock-free reads on the
         audio thread (no string lookups per block). */
