@@ -24,6 +24,10 @@ namespace ParamIDs
     inline const juce::String envRelease     { "env_rel" };
     inline const juce::String envSensitivity { "env_sens" };
 
+    // Multiband crossover frequencies
+    inline const juce::String crossoverLow  { "xover_low" };
+    inline const juce::String crossoverHigh { "xover_high" };
+
     /** Per-Shaper parameters are named "<key>_<suffix>", e.g. "vol_depth". */
     namespace ShaperSuffix
     {
@@ -35,6 +39,7 @@ namespace ParamIDs
         inline constexpr const char* division = "div";
         inline constexpr const char* rate     = "rate";
         inline constexpr const char* phase    = "phase";
+        inline constexpr const char* band     = "band";
     }
 
     inline juce::String forShaper (const char* key, const char* suffix)

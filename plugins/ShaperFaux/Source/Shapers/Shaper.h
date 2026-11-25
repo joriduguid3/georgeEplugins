@@ -32,6 +32,9 @@ class Shaper
 public:
     enum class ModSource { lfo = 0, envelope };
 
+    /** Which part of the spectrum this Shaper processes. */
+    enum class Band { full = 0, low, mid, high };
+
     Shaper (ShaperType t, juce::AudioProcessorValueTreeState& apvts)
         : type (t), state (apvts)
     {
@@ -43,6 +46,7 @@ public:
         divisionParam = getParam (ParamIDs::ShaperSuffix::division);
         rateParam     = getParam (ParamIDs::ShaperSuffix::rate);
         phaseParam    = getParam (ParamIDs::ShaperSuffix::phase);
+        bandParam     = getParam (ParamIDs::ShaperSuffix::band);
 
         setShape (ModShape::sine());
         shapeSync.fetch (audioTable);
@@ -80,6 +84,8 @@ public:
                                                                AudioParameterFloatAttributes().withLabel ("Hz")));
         group.addChild (std::make_unique<AudioParameterFloat> (id (ParamIDs::ShaperSuffix::phase), "Phase",
                                                                NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent));
+        group.addChild (std::make_unique<AudioParameterChoice> (id (ParamIDs::ShaperSuffix::band), "Band",
+                                                                StringArray { "Full", "Low", "Mid", "High" }, 0));
     }
 
     //==========================================================================
@@ -161,6 +167,11 @@ public:
     }
 
     bool isEnabled() const noexcept { return enabledParam->load() > 0.5f; }
+
+    /** True while the Shaper is on OR still fading out after being turned off. */
+    bool isActive() const noexcept { return isEnabled() || ! idle; }
+
+    Band getBand() const noexcept { return (Band) (int) bandParam->load(); }
 
     // For the UI: where the modulation currently is.
     float getDisplayPhase() const noexcept { return displayPhase.load (std::memory_order_relaxed); }
@@ -255,6 +266,7 @@ private:
     std::atomic<float>* divisionParam = nullptr;
     std::atomic<float>* rateParam     = nullptr;
     std::atomic<float>* phaseParam    = nullptr;
+    std::atomic<float>* bandParam     = nullptr;
 
     ModShape shape;                          // message thread copy
     RealtimeSync<ModShape::Table> shapeSync; // hand-over to audio thread

@@ -2,6 +2,7 @@
 
 #include "../Shapers/ShaperRegistry.h"
 #include "../Modulation/EnvelopeFollower.h"
+#include "MultibandSplitter.h"
 
 /**
     Owns every Shaper and runs them in the user's chosen order.
@@ -9,7 +10,16 @@
     Signal flow for one block:
 
         input --> [envelope follower measures loudness]
-              --> Shaper #1 --> Shaper #2 --> ... --> output
+              --> split into Low / Mid / High (only if any Shaper uses a band)
+                    Low : band Shapers in chain order
+                    Mid : band Shapers in chain order
+                    High: band Shapers in chain order
+              --> sum the bands back together
+              --> Full-band Shapers in chain order --> output
+
+    So each band gets its own independent effects and modulation, and the
+    "Full" Shapers then process the recombined signal (e.g. a final
+    VolumeShaper pump over everything).
 
     The chain order is a permutation of all 11 types. It is changed from the
     UI thread and handed to the audio thread with RealtimeSync, so the order
@@ -32,6 +42,8 @@ public:
         envAttack      = apvts.getRawParameterValue (ParamIDs::envAttack);
         envRelease     = apvts.getRawParameterValue (ParamIDs::envRelease);
         envSensitivity = apvts.getRawParameterValue (ParamIDs::envSensitivity);
+        crossoverLow   = apvts.getRawParameterValue (ParamIDs::crossoverLow);
+        crossoverHigh  = apvts.getRawParameterValue (ParamIDs::crossoverHigh);
     }
 
     /** Parameters owned by the engine (envelope follower + all Shapers). */
@@ -49,6 +61,17 @@ public:
                                                               AudioParameterFloatAttributes().withLabel ("dB")));
         layout.add (std::move (env));
 
+        auto bands = std::make_unique<AudioProcessorParameterGroup> ("bands", "Multiband", " | ");
+        auto hz = AudioParameterFloatAttributes().withLabel ("Hz");
+        NormalisableRange<float> lowRange (40.0f, 1000.0f), highRange (500.0f, 12000.0f);
+        lowRange.setSkewForCentre (200.0f);
+        highRange.setSkewForCentre (2500.0f);
+        bands->addChild (std::make_unique<AudioParameterFloat> (ParamIDs::make (ParamIDs::crossoverLow), "Low/Mid Crossover",
+                                                                lowRange, 200.0f, hz));
+        bands->addChild (std::make_unique<AudioParameterFloat> (ParamIDs::make (ParamIDs::crossoverHigh), "Mid/High Crossover",
+                                                                highRange, 2500.0f, hz));
+        layout.add (std::move (bands));
+
         ShaperRegistry::addParameters (layout);
     }
 
@@ -58,6 +81,11 @@ public:
         maxBlockSize = juce::jmax (1, maxBlock);
         envelopeFollower.prepare (sampleRate);
         envelopeBuffer.assign ((size_t) maxBlockSize, 0.0f);
+
+        splitter.prepare (sampleRate, maxBlockSize, numChannels);
+        for (auto& b : bandBuffers)
+            b.setSize (numChannels, maxBlockSize);
+        splitterActive = false;
 
         for (auto& s : shapers)
             if (s != nullptr)
@@ -69,6 +97,7 @@ public:
     void reset()
     {
         envelopeFollower.reset();
+        splitter.reset();
         for (auto& s : shapers)
             if (s != nullptr)
                 s->reset();
@@ -81,6 +110,14 @@ public:
         envelopeFollower.setAttackMs (envAttack->load());
         envelopeFollower.setReleaseMs (envRelease->load());
         envelopeFollower.setSensitivityDb (envSensitivity->load());
+        splitter.setCrossovers (crossoverLow->load(), crossoverHigh->load());
+
+        // Only split into bands when something actually uses them: the
+        // crossover filters cost CPU and add a little phase shift.
+        const bool needsBands = anyActiveBandShaper();
+        if (needsBands && ! splitterActive)
+            splitter.reset();
+        splitterActive = needsBands;
 
         const int total = buffer.getNumSamples();
         const int numChannels = buffer.getNumChannels();
@@ -95,9 +132,26 @@ public:
 
             measureEnvelope (chunk, n);
 
-            for (auto t : audioOrder)
-                if (auto* s = shapers[(size_t) toIndex (t)].get())
-                    s->process (chunk, n, chunkTransport, envelopeBuffer.data());
+            if (needsBands)
+            {
+                splitter.split (chunk, bandBuffers, n);
+
+                for (int b = 0; b < MultibandSplitter::numBands; ++b)
+                {
+                    juce::AudioBuffer<float> band (bandBuffers[(size_t) b].getArrayOfWritePointers(), numChannels, 0, n);
+                    runChain (band, n, chunkTransport, (Shaper::Band) (b + 1));
+                }
+
+                // Recombine: chunk = low + mid + high
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    chunk.copyFrom (ch, 0, bandBuffers[0], ch, 0, n);
+                    chunk.addFrom (ch, 0, bandBuffers[1], ch, 0, n);
+                    chunk.addFrom (ch, 0, bandBuffers[2], ch, 0, n);
+                }
+            }
+
+            runChain (chunk, n, chunkTransport, Shaper::Band::full);
 
             chunkTransport.ppqPosition += n * transport.bpm / 60.0 / currentSampleRate;
         }
@@ -192,6 +246,23 @@ public:
     }
 
 private:
+    /** Runs every Shaper assigned to `band`, in chain order. */
+    void runChain (juce::AudioBuffer<float>& audio, int n, const TransportInfo& transport, Shaper::Band band)
+    {
+        for (auto t : audioOrder)
+            if (auto* s = shapers[(size_t) toIndex (t)].get())
+                if (s->getBand() == band)
+                    s->process (audio, n, transport, envelopeBuffer.data());
+    }
+
+    bool anyActiveBandShaper() const
+    {
+        for (const auto& s : shapers)
+            if (s != nullptr && s->getBand() != Shaper::Band::full && s->isActive())
+                return true;
+        return false;
+    }
+
     void measureEnvelope (const juce::AudioBuffer<float>& chunk, int n)
     {
         const int numChannels = chunk.getNumChannels();
@@ -216,6 +287,12 @@ private:
     std::atomic<float>* envAttack = nullptr;
     std::atomic<float>* envRelease = nullptr;
     std::atomic<float>* envSensitivity = nullptr;
+
+    MultibandSplitter splitter;
+    std::array<juce::AudioBuffer<float>, MultibandSplitter::numBands> bandBuffers;
+    std::atomic<float>* crossoverLow = nullptr;
+    std::atomic<float>* crossoverHigh = nullptr;
+    bool splitterActive = false;
 
     double currentSampleRate = 44100.0;
     int maxBlockSize = 512;
