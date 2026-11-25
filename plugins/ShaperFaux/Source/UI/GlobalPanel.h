@@ -1,17 +1,20 @@
 #pragma once
 
 #include "ParamControl.h"
+#include "Scope.h"
 #include "../PluginProcessor.h"
 
 /**
     Bottom strip with the plugin-wide settings:
       Input, Mix, Output | envelope follower | transient threshold | crossovers
+    and the scope display filling the remaining space on the right.
 */
 class GlobalPanel : public juce::Component
 {
 public:
-    explicit GlobalPanel (ShaperFauxProcessor& p)
+    explicit GlobalPanel (ShaperFauxProcessor& p) : scope (p)
     {
+        addAndMakeVisible (scope);
         const auto accent = juce::Colour (0xff8a90a0);
         for (const auto& id : { ParamIDs::inputGain, ParamIDs::mix, ParamIDs::outputGain,
                                 ParamIDs::envAttack, ParamIDs::envRelease, ParamIDs::envSensitivity,
@@ -39,7 +42,11 @@ public:
                 r.removeFromLeft (4);   // small gaps between groups
             controls[i]->setBounds (r.removeFromLeft (ParamControl::preferredWidth));
         }
+        r.removeFromLeft (8);
+        scope.setBounds (r);
     }
+
+    Scope scope;
 
 private:
     std::vector<std::unique_ptr<ParamControl>> controls;

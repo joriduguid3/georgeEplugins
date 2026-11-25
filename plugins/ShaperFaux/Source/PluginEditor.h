@@ -35,8 +35,10 @@ private:
 
     PresetBar presetBar { processorRef.presetManager };
     ShaperPanel shaperPanel { processorRef };
-    ChainList chainList { processorRef, [this] (ShaperType t) { shaperPanel.setShaper (t); } };
     GlobalPanel globalPanel { processorRef };
+    ChainList chainList { processorRef, [this] (ShaperType t) { selectShaper (t); } };
+
+    void selectShaper (ShaperType t);
 
     juce::TooltipWindow tooltips { this };
 

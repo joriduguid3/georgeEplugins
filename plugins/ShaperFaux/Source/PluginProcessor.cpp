@@ -76,6 +76,7 @@ void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // 1. Input gain
     inputGain.setGainDecibels (inputGainParam->load());
     inputGain.process (context);
+    scope.captureInput (mainBuffer);
 
     // 2. Remember the dry signal for the Mix knob
     dryWet.setWetMixProportion (mixParam->load());
@@ -88,6 +89,13 @@ void ShaperFauxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     dryWet.mixWetSamples (block);
     outputGain.setGainDecibels (outputGainParam->load());
     outputGain.process (context);
+
+    // 5. Feed the scope display
+    float modulation = 0.0f;
+    if (auto* shaper = engine.getShaper (shaperTypeFromIndex (scopeShaper.load())))
+        if (shaper->isEnabled())
+            modulation = shaper->getDisplayValue();
+    scope.captureOutput (mainBuffer, modulation);
 }
 
 /** Copies tempo / position / time signature from the host into a TransportInfo. */

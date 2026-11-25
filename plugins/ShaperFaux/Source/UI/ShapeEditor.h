@@ -279,6 +279,14 @@ private:
             g.setColour (Theme::outline.withAlpha (i == 2 ? 0.8f : 0.4f));
             g.drawHorizontalLine (juce::roundToInt (y), a.getX(), a.getRight());
         }
+
+        // TimeShaper: the diagonal is "normal playback", so show it as a guide.
+        if (shaper != nullptr && shaper->getType() == ShaperType::time)
+        {
+            const float dashes[] = { 4.0f, 4.0f };
+            g.setColour (Theme::textDim.withAlpha (0.6f));
+            g.drawDashedLine ({ a.getBottomLeft(), a.getTopRight() }, dashes, 2, 1.0f);
+        }
     }
 
     void drawCurve (juce::Graphics& g, juce::Rectangle<float> a) const

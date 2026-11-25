@@ -10,7 +10,7 @@ ShaperFauxEditor::ShaperFauxEditor (ShaperFauxProcessor& p)
     addAndMakeVisible (shaperPanel);
     addAndMakeVisible (globalPanel);
 
-    shaperPanel.setShaper (ShaperType::volume);
+    selectShaper (ShaperType::volume);
     chainList.setSelected (ShaperType::volume);
 
     setResizable (true, true);
@@ -22,6 +22,13 @@ ShaperFauxEditor::~ShaperFauxEditor()
 {
     // Children must stop using our LookAndFeel before it is destroyed.
     setLookAndFeel (nullptr);
+}
+
+void ShaperFauxEditor::selectShaper (ShaperType t)
+{
+    shaperPanel.setShaper (t);
+    globalPanel.scope.setAccent (Theme::accentFor (t));
+    processorRef.scopeShaper.store (toIndex (t));
 }
 
 void ShaperFauxEditor::paint (juce::Graphics& g)

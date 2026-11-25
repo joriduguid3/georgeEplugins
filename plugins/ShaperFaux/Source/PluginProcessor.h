@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "Engine/ShaperEngine.h"
 #include "Presets/PresetManager.h"
+#include "Core/ScopeCollector.h"
 
 /**
     The audio side of ShaperFaux.
@@ -62,6 +63,12 @@ public:
 
     /** Preset + shape file handling (message thread only). */
     PresetManager presetManager { *this, apvts, engine };
+
+    /** Level + modulation history for the on-screen scope. */
+    ScopeCollector scope;
+
+    /** Which Shaper's modulation the scope shows (set by the UI). */
+    std::atomic<int> scopeShaper { 0 };
 
 private:
     TransportInfo readTransport() const;
