@@ -10,9 +10,9 @@ juce_add_plugin(Smooth
 
     # Same manufacturer code as ShaperFaux (so both appear under
     # "Music Plugins" in Logic), plus Smooth's own unique plugin code.
-    # Never change PLUGIN_CODE after you start using the plugin in projects,
+    # Never change either code after you start using the plugin in projects,
     # or Logic will treat it as a new plugin.
-    MANUFACTURER_CODE       Mplg
+    PLUGIN_MANUFACTURER_CODE Mplg
     PLUGIN_CODE             Smth
 
     # AU is what Logic Pro loads. VST3 covers most other DAWs. Standalone is
