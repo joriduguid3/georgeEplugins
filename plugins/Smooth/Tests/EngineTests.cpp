@@ -153,6 +153,35 @@ struct EngineTests : juce::UnitTest
             expect (maxDiff < 1.0e-5f);
         }
 
+        beginTest ("A sidechain decides what gets cut");
+        {
+            // Audio = noise only; detection = a 2 kHz sine. The noise around
+            // 2 kHz should be carved out even though the audio has no peak there.
+            SuppressorEngine engine;
+            auto s = settings;
+            s.detector.hardMode = true;
+            engine.applySettings (s);
+            engine.prepare (sampleRate, 1);
+            juce::Random rng (5);
+            juce::AudioBuffer<float> audio (1, blockSize), dry (1, blockSize), side (1, blockSize);
+            std::vector<float> out, dryOut;
+            for (int start = 0; start < (int) sampleRate; start += blockSize)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    audio.setSample (0, i, 0.3f * (rng.nextFloat() * 2.0f - 1.0f));
+                    side.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 2000.0f * (float) (start + i) / (float) sampleRate));
+                }
+                engine.process (audio.getArrayOfWritePointers(), side.getArrayOfReadPointers(), dry.getArrayOfWritePointers(), blockSize);
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    out.push_back (audio.getSample (0, i));
+                    dryOut.push_back (dry.getSample (0, i));
+                }
+            }
+            expect (levelAt2k (dryOut) - levelAt2k (out) > 3.0f);
+        }
+
         beginTest ("Mono works");
         {
             auto r = run (settings, 1.0f, 1);

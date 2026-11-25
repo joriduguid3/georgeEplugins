@@ -30,6 +30,8 @@ SmoothProcessor::SmoothProcessor()
     params.quality     = params.get (apvts, quality);
     params.phase       = params.get (apvts, phase);
     params.lowLatency  = params.get (apvts, lowLatency);
+    params.scEnable    = params.get (apvts, scEnable);
+    params.scListen    = params.get (apvts, scListen);
 
     // Latency can change when Quality / Phase / Low Latency are switched.
     // Hosts must be told on the message thread, so we check a few times a second.
@@ -64,6 +66,7 @@ void SmoothProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.applySettings (readEngineSettings());
     engine.prepare (sampleRate, numChannels);
     dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
+    detectionBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
 
     for (auto* v : { &trimGain, &mixAmount, &outputGain, &bypassAmount, &deltaAmount })
         v->reset (sampleRate, 0.03);   // 30 ms ramps: no zipper noise or clicks
@@ -118,6 +121,15 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     engine.applySettings (readEngineSettings());
 
+    // External sidechain: only if switched on AND the host actually sends one
+    // (in Logic: the Side Chain menu in the plugin header).
+    const bool hasSidechainBus = getBusCount (true) > 1 && getBus (true, 1)->isEnabled()
+                                 && getBus (true, 1)->getNumberOfChannels() > 0;
+    const bool useSidechain = hasSidechainBus && params.scEnable->load() > 0.5f;
+    const bool listenToSidechain = useSidechain && params.scListen->load() > 0.5f;
+    sidechainActive.store (useSidechain);
+    auto sidechain = hasSidechainBus ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+
     trimGain.setTargetValue (juce::Decibels::decibelsToGain (params.wetTrim->load()));
     mixAmount.setTargetValue (params.mix->load());
     outputGain.setTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
@@ -131,23 +143,40 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const int n = juce::jmin (dryBuffer.getNumSamples(), mainBuffer.getNumSamples() - start);
         float* audio[SuppressorEngine::maxChannels] {};
         float* dry[SuppressorEngine::maxChannels] {};
+        float* detect[SuppressorEngine::maxChannels] {};
         for (int ch = 0; ch < numChannels; ++ch)
         {
             audio[ch] = mainBuffer.getWritePointer (ch, start);
             dry[ch] = dryBuffer.getWritePointer (ch);
+            detect[ch] = detectionBuffer.getWritePointer (ch);
         }
 
+        // The sidechain, one channel per main channel (a mono sidechain feeds both)
+        if (useSidechain)
+            for (int ch = 0; ch < numChannels; ++ch)
+                juce::FloatVectorOperations::copy (detect[ch],
+                                                   sidechain.getReadPointer (juce::jmin (ch, sidechain.getNumChannels() - 1), start), n);
+
         // 1. L/R -> M/S (M = (L+R)/2, S = (L-R)/2) so the engine sees mid and side
-        if (midSide)
+        auto encode = [n] (float* const* bufs)
+        {
             for (int i = 0; i < n; ++i)
             {
-                const float l = audio[0][i], r = audio[1][i];
-                audio[0][i] = 0.5f * (l + r);
-                audio[1][i] = 0.5f * (l - r);
+                const float l = bufs[0][i], r = bufs[1][i];
+                bufs[0][i] = 0.5f * (l + r);
+                bufs[1][i] = 0.5f * (l - r);
             }
+        };
+        if (midSide)
+        {
+            encode (audio);
+            if (useSidechain)
+                encode (detect);
+        }
 
-        // 2. Detect + filter. Detection runs on the input itself.
-        engine.process (audio, audio, dry, n);
+        // 2. Detect + filter. Detection runs on the sidechain if there is one,
+        //    otherwise on the input itself.
+        engine.process (audio, useSidechain ? detect : audio, dry, n);
 
         // 3. M/S -> L/R, for both wet and dry
         if (midSide)
@@ -176,7 +205,9 @@ void SmoothProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 const float w = audio[ch][i];
                 const float normal = d + mix * (w * trim - d);
                 const float removed = d - w;
-                const float processed = (normal + deltaMix * (removed - normal)) * out;
+                float processed = (normal + deltaMix * (removed - normal)) * out;
+                if (listenToSidechain)   // hear the raw sidechain instead
+                    processed = sidechain.getSample (juce::jmin (ch, sidechain.getNumChannels() - 1), start + i);
                 audio[ch][i] = processed + bypass * (d - processed);
             }
         }

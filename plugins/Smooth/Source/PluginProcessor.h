@@ -75,6 +75,10 @@ public:
     /** All parameters + extra plugin state live in here. */
     juce::AudioProcessorValueTreeState apvts;
 
+    /** True while the external sidechain is enabled AND the host is feeding
+        it (for the UI's sidechain indicator). */
+    std::atomic<bool> sidechainActive { false };
+
     /** Reads the current parameter values into engine settings. */
     SuppressorEngine::Settings readEngineSettings() const;
 
@@ -96,13 +100,16 @@ private:
                            *detailTilt, *attackTilt, *releaseTilt,
                            *stereoMode, *stereoLink, *stereoFocus,
                            *wetTrim, *mix, *outGain, *bypass, *delta,
-                           *quality, *phase, *lowLatency;
+                           *quality, *phase, *lowLatency, *scEnable, *scListen;
     } params;
 
     SuppressorEngine engine;
 
     /** Holds the latency-aligned dry signal. Sized in prepareToPlay(). */
     juce::AudioBuffer<float> dryBuffer;
+
+    /** The sidechain, converted to the engine's channel layout (and M/S). */
+    juce::AudioBuffer<float> detectionBuffer;
 
     juce::SmoothedValue<float> trimGain, mixAmount, outputGain, bypassAmount, deltaAmount;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothProcessor)
