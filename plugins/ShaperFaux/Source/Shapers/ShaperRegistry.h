@@ -3,6 +3,7 @@
 #include "Shaper.h"
 #include "VolumeShaper.h"
 #include "FilterShaper.h"
+#include "DriveShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -37,6 +38,7 @@ namespace ShaperRegistry
         static const std::vector<Entry> list {
             makeEntry<VolumeShaper> (ShaperType::volume),
             makeEntry<FilterShaper> (ShaperType::filter),
+            makeEntry<DriveShaper> (ShaperType::drive),
         };
         return list;
     }
