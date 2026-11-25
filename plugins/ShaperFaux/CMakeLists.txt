@@ -9,10 +9,10 @@ juce_add_plugin(ShaperFaux
     BUNDLE_ID               "com.musicplugins.shaperfaux"
 
     # Four-character IDs used by hosts to identify the plugin.
-    # MANUFACTURER_CODE must contain at least one upper-case letter (Apple
-    # reserves all-lowercase codes). Never change PLUGIN_CODE after you start
-    # using the plugin in projects, or Logic will treat it as a new plugin.
-    MANUFACTURER_CODE       Mplg
+    # PLUGIN_MANUFACTURER_CODE must contain at least one upper-case letter
+    # (Apple reserves all-lowercase codes). Never change either code after you
+    # start using the plugin in projects, or Logic will treat it as a new plugin.
+    PLUGIN_MANUFACTURER_CODE Mplg
     PLUGIN_CODE             Shfx
 
     # AU is what Logic Pro loads. VST3 covers most other DAWs. Standalone is
