@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Shaper.h"
+#include "VolumeShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -33,7 +34,7 @@ namespace ShaperRegistry
     inline const std::vector<Entry>& entries()
     {
         static const std::vector<Entry> list {
-            // makeEntry<VolumeShaper> (ShaperType::volume),   <- effects get added like this
+            makeEntry<VolumeShaper> (ShaperType::volume),
         };
         return list;
     }
