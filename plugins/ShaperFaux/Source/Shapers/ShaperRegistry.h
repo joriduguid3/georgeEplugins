@@ -8,6 +8,7 @@
 #include "PanShaper.h"
 #include "WidthShaper.h"
 #include "NoiseShaper.h"
+#include "ReverbShaper.h"
 
 /**
     The one place that knows about every concrete Shaper class.
@@ -47,6 +48,7 @@ namespace ShaperRegistry
             makeEntry<PanShaper> (ShaperType::pan),
             makeEntry<WidthShaper> (ShaperType::width),
             makeEntry<NoiseShaper> (ShaperType::noise),
+            makeEntry<ReverbShaper> (ShaperType::reverb),
         };
         return list;
     }
