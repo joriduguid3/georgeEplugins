@@ -57,3 +57,30 @@ target_link_libraries(CLXSH
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------
+# Unit tests: a small console app that exercises the DSP code without needing
+# a DAW. Run with:  ctest --test-dir build -C Release
+# ---------------------------------------------------------------------------
+if(MUSIC_PLUGINS_BUILD_TESTS)
+    juce_add_console_app(CLXSHTests PRODUCT_NAME "CLXSHTests")
+
+    file(GLOB clxsh_test_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp")
+    target_sources(CLXSHTests PRIVATE ${clxsh_test_sources})
+    target_include_directories(CLXSHTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+
+    target_compile_definitions(CLXSHTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0)
+
+    target_link_libraries(CLXSHTests
+        PRIVATE
+            juce::juce_audio_processors
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
+
+    add_test(NAME CLXSHTests COMMAND CLXSHTests)
+endif()
