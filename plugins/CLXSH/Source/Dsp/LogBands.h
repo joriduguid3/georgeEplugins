@@ -138,6 +138,7 @@ namespace LogBands
                 if (last < first)   // band narrower than one bin: use the nearest bin
                     first = last = juce::roundToInt (centreHz (k) / binHz);
                 ranges[(size_t) k] = { juce::jlimit (1, numBins - 1, first), juce::jlimit (1, numBins - 1, last) };
+                widthInBins[(size_t) k] = (hi - lo) / binHz;
             }
 
             binPosition.resize ((size_t) numBins);
@@ -161,6 +162,16 @@ namespace LogBands
             }
         }
 
+        /** Energy in each band, from per-bin power: the mean power per bin
+            times the band's width in bins. Pink noise (equal energy per
+            octave) reads flat, like on a typical analyser. */
+        void bandEnergy (const float* binPower, Curve& out) const noexcept
+        {
+            bandPower (binPower, out);
+            for (int k = 0; k < numBands; ++k)
+                out[(size_t) k] *= widthInBins[(size_t) k];
+        }
+
         /** Value of a band curve at every FFT bin (linear interpolation). */
         void binCurve (const Curve& curve, float* out) const noexcept
         {
@@ -177,6 +188,7 @@ namespace LogBands
         int numBins = 0;
         float binHz = 1.0f;
         std::array<std::pair<int, int>, numBands> ranges {};
+        Curve widthInBins {};
         std::vector<float> binPosition;
     };
 }

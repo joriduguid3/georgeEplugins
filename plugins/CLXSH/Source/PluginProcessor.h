@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "Parameters/ParameterLayout.h"
+#include "Dsp/SeparationEngine.h"
 
 /**
     The audio side of CLXSH.
@@ -13,7 +14,7 @@
       - "Sidechain": the source you want to make space FOR (vocal, kick...).
         Logic shows it as the Side Chain menu in the plugin header.
 
-    In this first step audio simply passes through.
+    Without a sidechain CLXSH passes audio through (delayed by its latency).
 */
 class ClxshProcessor : public juce::AudioProcessor
 {
@@ -69,6 +70,12 @@ public:
     /** All parameters + extra plugin state live in here. */
     juce::AudioProcessorValueTreeState apvts;
 
+    /** True while the host is feeding the sidechain input (for the UI). */
+    std::atomic<bool> sidechainConnected { false };
+
+    /** Reads the current parameter values into engine settings. */
+    SeparationEngine::Settings readEngineSettings() const;
+
     /** Our own Bypass parameter doubles as the host's bypass button. */
     juce::AudioProcessorParameter* getBypassParameter() const override
     {
@@ -92,6 +99,13 @@ private:
         std::array<std::atomic<float>*, ParamIDs::numBands> bandAmount {};
         std::array<std::atomic<float>*, 3> crossover {};
     } params;
+
+    SeparationEngine engine;
+
+    /** The latency-aligned dry signal, and the mono sidechain. Sized in prepareToPlay(). */
+    juce::AudioBuffer<float> dryBuffer, sidechainMono;
+
+    juce::SmoothedValue<float> outputGain, bypassAmount;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClxshProcessor)
 };

@@ -27,12 +27,50 @@ ClxshProcessor::ClxshProcessor()
         params.crossover[(size_t) x] = params.get (apvts, crossover (x));
 }
 
-void ClxshProcessor::prepareToPlay (double, int)
+SeparationEngine::Settings ClxshProcessor::readEngineSettings() const
 {
+    SeparationEngine::Settings s;
+    s.content     = juce::roundToInt (params.content->load());
+    s.steady      = params.mode->load() > 0.5f;
+    s.reductionDb = params.reduction->load();
+    s.precision   = params.precision->load();
+    s.attackMs    = params.attack->load();
+    s.releaseMs   = params.release->load();
+    for (size_t b = 0; b < s.bandAmounts.size(); ++b)
+        s.bandAmounts[b] = params.bandAmount[b]->load();
+
+    // Crossovers must stay in order (each one at least 1/3 octave above the last)
+    float lowest = 20.0f;
+    for (size_t x = 0; x < s.crossovers.size(); ++x)
+    {
+        s.crossovers[x] = juce::jmax (params.crossover[x]->load(), lowest * 1.26f);
+        lowest = s.crossovers[x];
+    }
+    return s;
+}
+
+void ClxshProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    // Called before playback starts (and whenever sample rate / block size
+    // change). Allocate everything here, never inside processBlock().
+    const int numChannels = juce::jmax (1, getMainBusNumOutputChannels());
+    engine.applySettings (readEngineSettings());
+    engine.prepare (sampleRate, numChannels);
+    dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
+    sidechainMono.setSize (1, juce::jmax (1, samplesPerBlock));
+
+    for (auto* v : { &outputGain, &bypassAmount })
+        v->reset (sampleRate, 0.03);   // 30 ms ramps: no zipper noise or clicks
+    outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
+    bypassAmount.setCurrentAndTargetValue (params.bypass->load());
+
+    // The STFT delays the audio by its FFT size; Logic compensates for it.
+    setLatencySamples (engine.getLatencySamples());
 }
 
 void ClxshProcessor::releaseResources()
 {
+    engine.reset();
 }
 
 bool ClxshProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -59,10 +97,65 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     juce::ScopedNoDenormals noDenormals;
 
     // `buffer` holds ALL channels: main input/output first, then sidechain.
-    // The main channels pass through untouched; the sidechain channels must
-    // not leak into the output.
-    const int mainChannels = getMainBusNumOutputChannels();
-    for (int ch = mainChannels; ch < buffer.getNumChannels(); ++ch)
+    auto mainBuffer = getBusBuffer (buffer, false, 0);
+    const int numChannels = juce::jmin (mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+
+    engine.applySettings (readEngineSettings());
+
+    // The sidechain counts only if the host actually sends one
+    // (in Logic: the Side Chain menu in the plugin header).
+    const bool hasSidechain = getBusCount (true) > 1 && getBus (true, 1)->isEnabled()
+                              && getBus (true, 1)->getNumberOfChannels() > 0;
+    sidechainConnected.store (hasSidechain);
+    auto sidechain = hasSidechain ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+
+    outputGain.setTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
+    bypassAmount.setTargetValue (params.bypass->load() > 0.5f ? 1.0f : 0.0f);
+
+    // Work through the buffer in chunks that fit our pre-allocated buffers
+    // (some hosts send bigger blocks than they announced).
+    for (int start = 0; start < mainBuffer.getNumSamples(); start += dryBuffer.getNumSamples())
+    {
+        const int n = juce::jmin (dryBuffer.getNumSamples(), mainBuffer.getNumSamples() - start);
+        float* audio[SeparationEngine::maxChannels] {};
+        float* dry[SeparationEngine::maxChannels] {};
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            audio[ch] = mainBuffer.getWritePointer (ch, start);
+            dry[ch] = dryBuffer.getWritePointer (ch);
+        }
+
+        // 1. The sidechain, mixed to mono for analysis
+        float* sc = nullptr;
+        if (hasSidechain)
+        {
+            sc = sidechainMono.getWritePointer (0);
+            const int scChannels = sidechain.getNumChannels();
+            juce::FloatVectorOperations::copy (sc, sidechain.getReadPointer (0, start), n);
+            for (int ch = 1; ch < scChannels; ++ch)
+                juce::FloatVectorOperations::add (sc, sidechain.getReadPointer (ch, start), n);
+            juce::FloatVectorOperations::multiply (sc, 1.0f / (float) scChannels, n);
+        }
+
+        // 2. Analyse + carve
+        engine.process (audio, sc, dry, n);
+
+        // 3. Output stage, sample by sample so every ramp is smooth:
+        //    out gain -> soft bypass crossfade to the latency-aligned dry.
+        for (int i = 0; i < n; ++i)
+        {
+            const float out = outputGain.getNextValue();
+            const float bypass = bypassAmount.getNextValue();
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const float processed = audio[ch][i] * out;
+                audio[ch][i] = processed + bypass * (dry[ch][i] - processed);
+            }
+        }
+    }
+
+    // The sidechain channels (if any) must not leak into the output.
+    for (int ch = mainBuffer.getNumChannels(); ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 }
 
