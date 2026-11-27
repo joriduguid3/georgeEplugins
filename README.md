@@ -7,6 +7,7 @@ Each plugin lives in its own folder under `plugins/`.
 | --- | --- | --- |
 | [ShaperFaux](plugins/ShaperFaux) | AU, VST3, Standalone | Multi-effect modulation plugin |
 | [Smooth](plugins/Smooth) | AU, VST3, Standalone | Dynamic resonance suppressor |
+| [CLXSH](plugins/CLXSH) | AU, VST3, Standalone | Dynamic sidechain EQ: makes space for a sidechain source |
 
 ## Requirements (macOS)
 
