@@ -36,3 +36,11 @@ jobs:
           path: |
             build/plugins/Smooth/Smooth_artefacts/Release/AU
             build/plugins/Smooth/Smooth_artefacts/Release/VST3
+
+      - name: Upload CLXSH
+        uses: actions/upload-artifact@v4
+        with:
+          name: CLXSH-macOS
+          path: |
+            build/plugins/CLXSH/CLXSH_artefacts/Release/AU
+            build/plugins/CLXSH/CLXSH_artefacts/Release/VST3
