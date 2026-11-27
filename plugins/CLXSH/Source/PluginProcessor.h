@@ -5,6 +5,7 @@
 #include "Parameters/ParameterLayout.h"
 #include "Dsp/SeparationEngine.h"
 #include "Dsp/StereoTools.h"
+#include "Core/AnalysisFeed.h"
 
 /**
     The audio side of CLXSH.
@@ -90,11 +91,11 @@ public:
     /** Which content type was selected when the profile was learned. */
     juce::String getLearnedContentName() const { return apvts.state.getProperty (learnedContentId).toString(); }
 
-    /** The profile in use (content curve or learned), for the display. */
-    LogBands::Curve getActiveProfile();
-
     static inline const juce::Identifier learnedProfileId { "learnedProfile" };
     static inline const juce::Identifier learnedContentId { "learnedContent" };
+
+    /** Spectra, reduction and profile for the display (audio thread -> UI). */
+    AnalysisFeed analysisFeed;
 
     /** Reads the current parameter values into engine settings. */
     SeparationEngine::Settings readEngineSettings() const;
@@ -127,7 +128,8 @@ private:
         LogBands::Curve curve {};
         bool full = false;
     };
-    ProfileMailbox learnedOut, restoredIn, activeProfile;
+    ProfileMailbox learnedOut, restoredIn;
+    int lastFrameCount = 0;
 
     /** Cached pointers to parameter values: cheap, lock-free reads on the
         audio thread (no string lookups per block). */

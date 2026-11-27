@@ -210,10 +210,13 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
             lastLearnCount = engine.getLearnCount();
         }
     }
+
+    // Hand the newest analysis to the display (at most once per block).
+    if (engine.getFrameCount() != lastFrameCount)
     {
-        const juce::SpinLock::ScopedTryLockType lock (activeProfile.lock);
-        if (lock.isLocked())
-            activeProfile.curve = engine.getProfile();
+        lastFrameCount = engine.getFrameCount();
+        analysisFeed.publish (engine.getSidechainDb(), engine.getMainDb(), engine.getReductionDb(),
+                              engine.getProfile(), hasSidechain);
     }
 
     // The sidechain channels (if any) must not leak into the output.
@@ -244,12 +247,6 @@ void ClxshProcessor::clearLearnedProfile()
     apvts.state.removeProperty (learnedProfileId, nullptr);
     apvts.state.removeProperty (learnedContentId, nullptr);
     learnCommand.store (LearnCommand::clear);
-}
-
-LogBands::Curve ClxshProcessor::getActiveProfile()
-{
-    const juce::SpinLock::ScopedLockType lock (activeProfile.lock);
-    return activeProfile.curve;
 }
 
 juce::String ClxshProcessor::profileToString (const LogBands::Curve& curve)
