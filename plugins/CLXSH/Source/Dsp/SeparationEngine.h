@@ -3,6 +3,7 @@
 #include "Stft.h"
 #include "LogBands.h"
 #include "ContentProfiles.h"
+#include "Learner.h"
 #include <cstring>
 
 /**
@@ -22,6 +23,7 @@
            Steady mode: one value for all bands: is the sidechain playing at
              all (with a 2 s hold)? The learned profile is then applied as a
              steady cut while the part plays, without pumping.
+         (While Learn is running, the measurements also go to the Learner.)
       3. Conflict = profile x activity. The profile (0..1 per band) is the
          content type's curve until Learn has run, then the learned one.
       4. Precision shapes the conflict curve: low precision spreads it out
@@ -116,8 +118,21 @@ public:
         hasLearnedProfile = newProfile != nullptr;
         if (newProfile != nullptr)
             learnedProfile = *newProfile;
-        settingsChanged = true;
+        updateShape();
     }
+
+    //==========================================================================
+    // Learn (audio thread). When learning finishes, the new profile is used
+    // straight away and getLearnCount() goes up by one.
+    void startLearning() noexcept   { learner.start(); }
+    void cancelLearning() noexcept  { learner.cancel(); }
+    void finishLearning() noexcept  { if (learner.finish (contentWeighting())) useLearnedResult(); }
+    bool isLearning() const noexcept { return learner.isActive(); }
+    float getLearnProgress() const noexcept { return learner.getProgress(); }
+    int getLearnCount() const noexcept { return learnCount; }
+
+    /** The learned profile, if there is one (copy it on the audio thread). */
+    const Curve& getLearnedProfile() const noexcept { return learnedProfile; }
 
     int getLatencySamples() const noexcept { return stft.getLatencySamples(); }
     int getFftSize() const noexcept { return stft.getFftSize(); }
@@ -165,13 +180,23 @@ private:
     void updateShape()
     {
         settingsChanged = false;
-        profile = hasLearnedProfile ? learnedProfile
-                                    : contentCurves[(size_t) juce::jlimit (0, ContentProfiles::numTypes - 1, settings.content)];
+        profile = hasLearnedProfile ? learnedProfile : contentWeighting();
         bandCurve = LogBands::userBandCurve (settings.bandAmounts, settings.crossovers);
 
         // Precision 0 -> 2 octaves wide, 1 -> 1/8 octave. Sharpening exponent 1..3.
         smoothingOctaves = 2.0f * std::pow (1.0f / 16.0f, juce::jlimit (0.0f, 1.0f, settings.precision));
         sharpness = 1.0f + 2.0f * juce::jlimit (0.0f, 1.0f, settings.precision);
+    }
+
+    const Curve& contentWeighting() const noexcept
+    {
+        return contentCurves[(size_t) juce::jlimit (0, ContentProfiles::numTypes - 1, settings.content)];
+    }
+
+    void useLearnedResult() noexcept
+    {
+        setLearnedProfile (&learner.getResult());
+        ++learnCount;
     }
 
     static float toDb (float power) noexcept { return 10.0f * std::log10 (power + 1.0e-12f); }
@@ -206,6 +231,9 @@ private:
         else
             scDb.fill (-120.0f);
 
+        if (learner.addFrame (scDb, mainDb, hopSeconds, contentWeighting()))
+            useLearnedResult();
+
         // 2. Activity
         Curve activity {};
         if (settings.steady)
@@ -222,7 +250,7 @@ private:
         {
             // The sidechain's recent loudest band is the reference: bands
             // within 12 dB of it are fully active, 36 dB below it not at all.
-            const auto scSmooth = LogBands::smooth (scDb, 1.0f / 3.0f);
+            const auto scSmooth = LogBands::smoothDb (scDb, 1.0f / 3.0f);
             float loudest = -120.0f;
             for (auto v : scSmooth)
                 loudest = juce::jmax (loudest, v);
@@ -309,4 +337,7 @@ private:
     float scReferenceDb = -120.0f;
     float presence = 0.0f, holdSeconds = 0.0f;
     int frameCount = 0;
+
+    Learner learner;
+    int learnCount = 0;
 };

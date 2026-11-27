@@ -25,6 +25,9 @@ ClxshProcessor::ClxshProcessor()
         params.bandAmount[(size_t) b] = params.get (apvts, bandAmount (b));
     for (int x = 0; x < 3; ++x)
         params.crossover[(size_t) x] = params.get (apvts, crossover (x));
+
+    // Collects finished Learn results for saving (message thread).
+    startTimerHz (10);
 }
 
 SeparationEngine::Settings ClxshProcessor::readEngineSettings() const
@@ -102,6 +105,26 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     engine.applySettings (readEngineSettings());
 
+    // A profile restored from a project / preset (or cleared)?
+    {
+        const juce::SpinLock::ScopedTryLockType lock (restoredIn.lock);
+        if (lock.isLocked() && restoredIn.full)
+        {
+            engine.setLearnedProfile (&restoredIn.curve);
+            restoredIn.full = false;
+        }
+    }
+
+    // Learn commands from the UI
+    switch (learnCommand.exchange (LearnCommand::none))
+    {
+        case LearnCommand::start:  engine.startLearning(); break;
+        case LearnCommand::finish: engine.finishLearning(); break;
+        case LearnCommand::cancel: engine.cancelLearning(); break;
+        case LearnCommand::clear:  engine.cancelLearning(); engine.setLearnedProfile (nullptr); break;
+        case LearnCommand::none:   break;
+    }
+
     // The sidechain counts only if the host actually sends one
     // (in Logic: the Side Chain menu in the plugin header).
     const bool hasSidechain = getBusCount (true) > 1 && getBus (true, 1)->isEnabled()
@@ -154,9 +177,79 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         }
     }
 
+    // Learn status for the UI; a new result goes to the message thread to be saved.
+    learning.store (engine.isLearning());
+    learnProgress.store (engine.getLearnProgress());
+    if (engine.getLearnCount() != lastLearnCount)
+    {
+        const juce::SpinLock::ScopedTryLockType lock (learnedOut.lock);
+        if (lock.isLocked())
+        {
+            learnedOut.curve = engine.getLearnedProfile();
+            learnedOut.full = true;
+            lastLearnCount = engine.getLearnCount();
+        }
+    }
+    {
+        const juce::SpinLock::ScopedTryLockType lock (activeProfile.lock);
+        if (lock.isLocked())
+            activeProfile.curve = engine.getProfile();
+    }
+
     // The sidechain channels (if any) must not leak into the output.
     for (int ch = mainBuffer.getNumChannels(); ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
+}
+
+//==============================================================================
+void ClxshProcessor::timerCallback()
+{
+    // A Learn just finished on the audio thread: keep the result in the
+    // plugin state, so it's saved with the project and in presets.
+    LogBands::Curve curve;
+    {
+        const juce::SpinLock::ScopedLockType lock (learnedOut.lock);
+        if (! learnedOut.full)
+            return;
+        curve = learnedOut.curve;
+        learnedOut.full = false;
+    }
+    apvts.state.setProperty (learnedProfileId, profileToString (curve), nullptr);
+    apvts.state.setProperty (learnedContentId,
+                             ParameterLayout::contentNames[juce::roundToInt (params.content->load())], nullptr);
+}
+
+void ClxshProcessor::clearLearnedProfile()
+{
+    apvts.state.removeProperty (learnedProfileId, nullptr);
+    apvts.state.removeProperty (learnedContentId, nullptr);
+    learnCommand.store (LearnCommand::clear);
+}
+
+LogBands::Curve ClxshProcessor::getActiveProfile()
+{
+    const juce::SpinLock::ScopedLockType lock (activeProfile.lock);
+    return activeProfile.curve;
+}
+
+juce::String ClxshProcessor::profileToString (const LogBands::Curve& curve)
+{
+    juce::StringArray values;
+    for (auto v : curve)
+        values.add (juce::String (v, 3));
+    return values.joinIntoString (" ");
+}
+
+bool ClxshProcessor::profileFromString (const juce::String& text, LogBands::Curve& curve)
+{
+    juce::StringArray values;
+    values.addTokens (text, " ", {});
+    values.removeEmptyStrings();
+    if (values.size() != (int) curve.size())
+        return false;
+    for (size_t k = 0; k < curve.size(); ++k)
+        curve[k] = juce::jlimit (0.0f, 1.0f, values[(int) k].getFloatValue());
+    return true;
 }
 
 juce::AudioProcessorEditor* ClxshProcessor::createEditor()
@@ -180,6 +273,21 @@ void ClxshProcessor::setFullState (const juce::ValueTree& state)
 
     apvts.replaceState (migrateState (state, apvts));
     undoManager.clearUndoHistory();   // undoing "into" another project makes no sense
+
+    // Hand the saved Learn profile (if any) to the audio thread.
+    LogBands::Curve curve;
+    if (profileFromString (apvts.state.getProperty (learnedProfileId).toString(), curve))
+    {
+        const juce::SpinLock::ScopedLockType lock (restoredIn.lock);
+        restoredIn.curve = curve;
+        restoredIn.full = true;
+        learnCommand.store (LearnCommand::cancel);
+    }
+    else
+    {
+        apvts.state.removeProperty (learnedProfileId, nullptr);
+        learnCommand.store (LearnCommand::clear);
+    }
 }
 
 juce::ValueTree ClxshProcessor::migrateState (const juce::ValueTree& source, juce::AudioProcessorValueTreeState& state)

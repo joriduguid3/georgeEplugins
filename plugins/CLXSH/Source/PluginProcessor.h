@@ -16,7 +16,8 @@
 
     Without a sidechain CLXSH passes audio through (delayed by its latency).
 */
-class ClxshProcessor : public juce::AudioProcessor
+class ClxshProcessor : public juce::AudioProcessor,
+                       private juce::Timer
 {
 public:
     ClxshProcessor();
@@ -73,6 +74,27 @@ public:
     /** True while the host is feeding the sidechain input (for the UI). */
     std::atomic<bool> sidechainConnected { false };
 
+    //==========================================================================
+    // Learn (call from the UI / message thread). The audio thread does the
+    // listening; these just ask it to start/stop.
+    void startLearning()        { learnCommand.store (LearnCommand::start); }
+    void finishLearning()       { learnCommand.store (LearnCommand::finish); }
+    void cancelLearning()       { learnCommand.store (LearnCommand::cancel); }
+    /** Forgets the learned profile: back to the content type's curve. */
+    void clearLearnedProfile();
+
+    bool isLearning() const noexcept          { return learning.load(); }
+    float getLearnProgress() const noexcept   { return learnProgress.load(); }
+    bool hasLearnedProfile() const            { return apvts.state.hasProperty (learnedProfileId); }
+    /** Which content type was selected when the profile was learned. */
+    juce::String getLearnedContentName() const { return apvts.state.getProperty (learnedContentId).toString(); }
+
+    /** The profile in use (content curve or learned), for the display. */
+    LogBands::Curve getActiveProfile();
+
+    static inline const juce::Identifier learnedProfileId { "learnedProfile" };
+    static inline const juce::Identifier learnedContentId { "learnedContent" };
+
     /** Reads the current parameter values into engine settings. */
     SeparationEngine::Settings readEngineSettings() const;
 
@@ -83,6 +105,29 @@ public:
     }
 
 private:
+    void timerCallback() override;
+
+    /** The learned profile as text (120 numbers) for saving in the state. */
+    static juce::String profileToString (const LogBands::Curve&);
+    static bool profileFromString (const juce::String&, LogBands::Curve&);
+
+    enum class LearnCommand { none, start, finish, cancel, clear };
+    std::atomic<LearnCommand> learnCommand { LearnCommand::none };
+    std::atomic<bool> learning { false };
+    std::atomic<float> learnProgress { 0.0f };
+    int lastLearnCount = 0;
+
+    /** Profiles passed between threads: audio -> UI after Learn, UI -> audio
+        when a project/preset is loaded. The audio thread only ever TRIES the
+        lock, so it never waits. */
+    struct ProfileMailbox
+    {
+        juce::SpinLock lock;
+        LogBands::Curve curve {};
+        bool full = false;
+    };
+    ProfileMailbox learnedOut, restoredIn, activeProfile;
+
     /** Cached pointers to parameter values: cheap, lock-free reads on the
         audio thread (no string lookups per block). */
     struct Params

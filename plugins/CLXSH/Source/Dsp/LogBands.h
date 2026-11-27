@@ -80,6 +80,20 @@ namespace LogBands
         return out;
     }
 
+    /** Smoothing for levels in dB: done on power, so a single loud band
+        spreads out at its own level instead of being dragged down by quiet
+        neighbours. */
+    inline Curve smoothDb (const Curve& db, float widthOctaves)
+    {
+        Curve power;
+        for (size_t k = 0; k < power.size(); ++k)
+            power[k] = std::pow (10.0f, db[k] * 0.1f);
+        power = smooth (power, widthOctaves);
+        for (size_t k = 0; k < power.size(); ++k)
+            power[k] = 10.0f * std::log10 (power[k] + 1.0e-12f);
+        return power;
+    }
+
     //==========================================================================
     inline constexpr int numUserBands = 4;
     inline constexpr float crossfadeOctaves = 1.0f / 3.0f;
