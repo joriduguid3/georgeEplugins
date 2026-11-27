@@ -6,6 +6,7 @@
 #include "Dsp/SeparationEngine.h"
 #include "Dsp/StereoTools.h"
 #include "Core/AnalysisFeed.h"
+#include "Presets/PresetManager.h"
 
 /**
     The audio side of CLXSH.
@@ -96,6 +97,9 @@ public:
 
     /** Spectra, reduction and profile for the display (audio thread -> UI). */
     AnalysisFeed analysisFeed;
+
+    /** Factory and user presets (message thread only). */
+    PresetManager presetManager { *this, apvts };
 
     /** Reads the current parameter values into engine settings. */
     SeparationEngine::Settings readEngineSettings() const;
