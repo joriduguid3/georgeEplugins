@@ -62,10 +62,11 @@ void ClxshProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     dryBuffer.setSize (numChannels, juce::jmax (1, samplesPerBlock));
     sidechainMono.setSize (1, juce::jmax (1, samplesPerBlock));
 
-    for (auto* v : { &outputGain, &bypassAmount })
+    for (auto* v : { &outputGain, &bypassAmount, &deltaAmount })
         v->reset (sampleRate, 0.03);   // 30 ms ramps: no zipper noise or clicks
     outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
     bypassAmount.setCurrentAndTargetValue (params.bypass->load());
+    deltaAmount.setCurrentAndTargetValue (params.delta->load());
 
     // The STFT delays the audio by its FFT size; Logic compensates for it.
     setLatencySamples (engine.getLatencySamples());
@@ -102,8 +103,12 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     // `buffer` holds ALL channels: main input/output first, then sidechain.
     auto mainBuffer = getBusBuffer (buffer, false, 0);
     const int numChannels = juce::jmin (mainBuffer.getNumChannels(), dryBuffer.getNumChannels());
+    const bool midSide = numChannels == 2 && params.stereoMode->load() > 0.5f;
 
-    engine.applySettings (readEngineSettings());
+    auto settings = readEngineSettings();
+    settings.channelAmount = numChannels == 2 ? StereoTools::channelAmounts (params.balance->load())
+                                              : std::array<float, 2> { 1.0f, 1.0f };
+    engine.applySettings (settings);
 
     // A profile restored from a project / preset (or cleared)?
     {
@@ -134,6 +139,7 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     outputGain.setTargetValue (juce::Decibels::decibelsToGain (params.outGain->load()));
     bypassAmount.setTargetValue (params.bypass->load() > 0.5f ? 1.0f : 0.0f);
+    deltaAmount.setTargetValue (params.delta->load() > 0.5f ? 1.0f : 0.0f);
 
     // Work through the buffer in chunks that fit our pre-allocated buffers
     // (some hosts send bigger blocks than they announced).
@@ -160,19 +166,33 @@ void ClxshProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
             juce::FloatVectorOperations::multiply (sc, 1.0f / (float) scChannels, n);
         }
 
-        // 2. Analyse + carve
+        // 2. L/R -> M/S, so the engine (and Balance) works on mid and side
+        if (midSide)
+            StereoTools::encodeMidSide (audio[0], audio[1], n);
+
+        // 3. Analyse + carve
         engine.process (audio, sc, dry, n);
 
-        // 3. Output stage, sample by sample so every ramp is smooth:
-        //    out gain -> soft bypass crossfade to the latency-aligned dry.
+        // 4. M/S -> L/R, for both the processed and the dry signal
+        if (midSide)
+        {
+            StereoTools::decodeMidSide (audio[0], audio[1], n);
+            StereoTools::decodeMidSide (dry[0], dry[1], n);
+        }
+
+        // 5. Output stage, sample by sample so every ramp is smooth:
+        //    (Delta: hear what was removed instead) -> out gain
+        //    -> soft bypass crossfade to the latency-aligned dry.
         for (int i = 0; i < n; ++i)
         {
             const float out = outputGain.getNextValue();
             const float bypass = bypassAmount.getNextValue();
+            const float delta = deltaAmount.getNextValue();
             for (int ch = 0; ch < numChannels; ++ch)
             {
-                const float processed = audio[ch][i] * out;
-                audio[ch][i] = processed + bypass * (dry[ch][i] - processed);
+                const float d = dry[ch][i], w = audio[ch][i];
+                const float processed = (w + delta * ((d - w) - w)) * out;
+                audio[ch][i] = processed + bypass * (d - processed);
             }
         }
     }

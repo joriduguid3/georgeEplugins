@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "Parameters/ParameterLayout.h"
 #include "Dsp/SeparationEngine.h"
+#include "Dsp/StereoTools.h"
 
 /**
     The audio side of CLXSH.
@@ -150,7 +151,7 @@ private:
     /** The latency-aligned dry signal, and the mono sidechain. Sized in prepareToPlay(). */
     juce::AudioBuffer<float> dryBuffer, sidechainMono;
 
-    juce::SmoothedValue<float> outputGain, bypassAmount;
+    juce::SmoothedValue<float> outputGain, bypassAmount, deltaAmount;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClxshProcessor)
 };
