@@ -163,24 +163,24 @@ public:
 
         // Status overlays
         const auto status = learnStatus ? learnStatus() : LearnStatus {};
-        g.setFont (Theme::font (14.0f, true));
-        auto banner = plot.reduced (12.0f).removeFromTop (22.0f);
+        g.setFont (Theme::font (13.0f, true));
+        auto banner = getLocalBounds().toFloat().withTrimmedLeft (12.0f).withHeight (30.0f);
         if (! frame.sidechainConnected)
         {
             g.setColour (Theme::sidechain);
-            g.drawText ("No sidechain: choose a source in the Side Chain menu at the top of the plugin window",
+            g.drawText ("No sidechain: pick a source in the plugin's Side Chain menu",
                         banner, juce::Justification::centredLeft);
         }
         else if (status.learning)
         {
             g.setColour (Theme::accent);
-            g.drawText ("Learning... " + juce::String (juce::roundToInt (status.progress * 100.0f)) + "%  (play the song: both signals)",
+            g.drawText ("Learning " + juce::String (juce::roundToInt (status.progress * 100.0f)) + "%: keep the song playing",
                         banner, juce::Justification::centredLeft);
         }
 
         // Legend
         g.setFont (Theme::font (11.0f));
-        auto legend = plot.reduced (12.0f).removeFromTop (22.0f).removeFromRight (300.0f);
+        auto legend = getLocalBounds().toFloat().withHeight (30.0f).withTrimmedRight (34.0f).removeFromRight (280.0f);
         for (auto [name, colour] : { std::pair { "reduction", Theme::accent }, { "sidechain", Theme::sidechain }, { "track", Theme::mainSignal } })
         {
             auto item = legend.removeFromRight (90.0f);
@@ -263,7 +263,7 @@ private:
     juce::Rectangle<float> plotArea() const
     {
         return getLocalBounds().toFloat().withTrimmedLeft (10.0f).withTrimmedRight (32.0f)
-                                         .withTrimmedTop (10.0f).withTrimmedBottom (20.0f);
+                                         .withTrimmedTop (30.0f).withTrimmedBottom (20.0f);
     }
 
     float xFor (float hz) const
