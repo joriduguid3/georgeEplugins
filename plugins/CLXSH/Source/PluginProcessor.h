@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#include "Parameters/ParameterLayout.h"
 
 /**
     The audio side of CLXSH.
@@ -49,6 +50,48 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    /** The complete plugin state as a ValueTree, used for the host's project
+        saving AND for preset files. Call from the message thread. */
+    juce::ValueTree getFullState();
+    void setFullState (const juce::ValueTree& state);
+
+    /** Fills in anything a state saved by an older version is missing, so old
+        projects and presets keep loading as the plugin grows. */
+    static juce::ValueTree migrateState (const juce::ValueTree& state, juce::AudioProcessorValueTreeState& apvts);
+
+    static inline const juce::Identifier stateVersionId { "stateVersion" };
+    static constexpr int currentStateVersion = 1;
+
+    //==========================================================================
+    /** Records parameter changes so the UI can offer Undo / Redo. */
+    juce::UndoManager undoManager;
+
+    /** All parameters + extra plugin state live in here. */
+    juce::AudioProcessorValueTreeState apvts;
+
+    /** Our own Bypass parameter doubles as the host's bypass button. */
+    juce::AudioProcessorParameter* getBypassParameter() const override
+    {
+        return apvts.getParameter (ParamIDs::bypass);
+    }
+
 private:
+    /** Cached pointers to parameter values: cheap, lock-free reads on the
+        audio thread (no string lookups per block). */
+    struct Params
+    {
+        std::atomic<float>* get (juce::AudioProcessorValueTreeState& s, const juce::String& id)
+        {
+            auto* p = s.getRawParameterValue (id);
+            jassert (p != nullptr);
+            return p;
+        }
+
+        std::atomic<float> *content, *mode, *reduction, *precision, *attack, *release,
+                           *stereoMode, *balance, *outGain, *delta, *bypass;
+        std::array<std::atomic<float>*, ParamIDs::numBands> bandAmount {};
+        std::array<std::atomic<float>*, 3> crossover {};
+    } params;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClxshProcessor)
 };
